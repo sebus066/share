@@ -1,0 +1,32 @@
+# Service systemd pour share.
+# Installation : sudo install -m 644 deploy/share.service /etc/systemd/system/share.service
+[Unit]
+Description=share - partage de fichiers auto-hébergé
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=share
+Group=share
+WorkingDirectory=/var/lib/share
+EnvironmentFile=/etc/share/share.env
+ExecStart=/usr/local/bin/share
+Restart=on-failure
+RestartSec=3
+
+# Durcissement : le service ne peut écrire que dans /var/lib/share.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/share
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

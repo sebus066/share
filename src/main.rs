@@ -200,8 +200,11 @@ async fn security_headers(req: Request, next: Next) -> Response {
         ),
     );
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    // Share links are secrets: never leak them through the Referer header.
-    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    // Share links are secrets: never send them to other sites in the Referer
+    // header. "same-origin" (not "no-referrer") so that the browser still sends
+    // the real Origin on this site's own forms; with "no-referrer" it sends
+    // `Origin: null`, which reject_cross_site must treat as foreign.
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     res
 }
@@ -267,8 +270,11 @@ mod tests {
         assert!(!is_cross_site(&headers(&[("sec-fetch-site", "none")])));
         assert!(is_cross_site(&headers(&[("sec-fetch-site", "same-site")])));
         assert!(is_cross_site(&headers(&[("sec-fetch-site", "cross-site")])));
-        assert!(!is_cross_site(&headers(&[("origin", "http://192.168.1.44:8090"), ("host", "192.168.1.44:8090")])));
-        assert!(is_cross_site(&headers(&[("origin", "http://192.168.1.44:8777"), ("host", "192.168.1.44:8090")])));
+        assert!(!is_cross_site(&headers(&[("origin", "http://192.168.1.20:8090"), ("host", "192.168.1.20:8090")])));
+        assert!(is_cross_site(&headers(&[("origin", "http://192.168.1.20:8777"), ("host", "192.168.1.20:8090")])));
+        // Sent by browsers for requests from another origin (and on plain HTTP
+        // pages, where Sec-Fetch-Site is missing, under a no-referrer policy).
+        assert!(is_cross_site(&headers(&[("origin", "null"), ("host", "192.168.1.20:8090")])));
         assert!(!is_cross_site(&headers(&[])));
     }
 
