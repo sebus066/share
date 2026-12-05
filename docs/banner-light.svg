@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="420" viewBox="0 0 1280 420" role="img" aria-label="share. — partage de fichiers auto-hébergé, écrit en Rust">
+  <defs>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.4" fill="#d9d1bf"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="420" rx="18" fill="#f4f0e6"/>
+  <rect width="1280" height="420" rx="18" fill="url(#dots)"/>
+
+  <!-- Logo mark -->
+  <g transform="translate(76 70) scale(3.4)">
+    <rect x="2" y="7" width="22" height="22" rx="3" fill="#1d1b16"/>
+    <rect x="8" y="2" width="22" height="22" rx="3" fill="#e8590c" stroke="#1d1b16" stroke-width="1.6"/>
+    <path d="M14 17.5 23.5 8M17 8h6.5v6.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="200" y="158" font-family="'Iowan Old Style','Palatino Linotype',Palatino,Georgia,serif" font-size="112" font-weight="700" letter-spacing="-3" fill="#1d1b16">share<tspan fill="#e8590c">.</tspan></text>
+
+  <text x="80" y="222" font-family="'Iowan Old Style','Palatino Linotype',Palatino,Georgia,serif" font-size="31" fill="#1d1b16">Partagez vos fichiers depuis <tspan font-style="italic" fill="#e8590c">votre</tspan> serveur.</text>
+  <text x="80" y="258" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="18" fill="#6b6455">Liens qui expirent, mot de passe, limite de téléchargements — un seul binaire Rust.</text>
+
+  
+    <g transform="translate(80 292)">
+      <rect x="3" y="3" width="76" height="34" rx="17" fill="#1d1b16"/>
+      <rect width="76" height="34" rx="17" fill="#fffdf8" stroke="#1d1b16" stroke-width="2"/>
+      <text x="38" y="22.5" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#1d1b16">Rust</text>
+    </g>
+  
+    <g transform="translate(170 292)">
+      <rect x="3" y="3" width="96" height="34" rx="17" fill="#1d1b16"/>
+      <rect width="96" height="34" rx="17" fill="#fffdf8" stroke="#1d1b16" stroke-width="2"/>
+      <text x="48" y="22.5" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#1d1b16">SQLite</text>
+    </g>
+  
+    <g transform="translate(280 292)">
+      <rect x="3" y="3" width="150" height="34" rx="17" fill="#1d1b16"/>
+      <rect width="150" height="34" rx="17" fill="#fffdf8" stroke="#1d1b16" stroke-width="2"/>
+      <text x="75" y="22.5" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#1d1b16">Auto-hébergé</text>
+    </g>
+  
+    <g transform="translate(444 292)">
+      <rect x="3" y="3" width="156" height="34" rx="17" fill="#1d1b16"/>
+      <rect width="156" height="34" rx="17" fill="#fffdf8" stroke="#1d1b16" stroke-width="2"/>
+      <text x="78" y="22.5" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#1d1b16">Zéro JS tiers</text>
+    </g>
+
+  <!-- Mock share card -->
+  <g transform="translate(818 46) rotate(2.2)">
+    <rect x="9" y="9" width="380" height="276" rx="12" fill="#1d1b16"/>
+    <rect width="380" height="276" rx="12" fill="#fffdf8" stroke="#1d1b16" stroke-width="2.4"/>
+    <text x="26" y="40" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" letter-spacing="2" fill="#e8590c">FICHIERS PARTAGÉS AVEC VOUS</text>
+    <text x="26" y="76" font-family="'Iowan Old Style','Palatino Linotype',Palatino,Georgia,serif" font-size="27" font-weight="700" fill="#1d1b16">Photos du mariage</text>
+    <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#1d1b16">
+      <rect x="26" y="92" width="140" height="24" rx="12" fill="none" stroke="#1d1b16" stroke-width="1.4"/>
+      <text x="96" y="108" text-anchor="middle">2 fichiers · 53 Mo</text>
+      <rect x="176" y="92" width="160" height="24" rx="12" fill="none" stroke="#1d1b16" stroke-width="1.4"/>
+      <text x="256" y="108" text-anchor="middle">expire dans 30 jours</text>
+    </g>
+    <line x1="26" y1="136" x2="354" y2="136" stroke="#e4ddcc" stroke-width="1.4" stroke-dasharray="4 4"/>
+    <g transform="translate(0 152)">
+      
+    <g transform="translate(0 0)">
+      <path d="M28 0h20l8 8v26a2 2 0 0 1-2 2H28a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2z" fill="#f4f0e6" stroke="#1d1b16" stroke-width="1.6"/>
+      <text x="41" y="24" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="8" fill="#1d1b16">JPG</text>
+      <text x="72" y="23" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#1d1b16">ceremonie.jpg</text>
+      <text x="300" y="23" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#6b6455">6,2 Mo</text>
+      <rect x="314" y="2" width="34" height="32" rx="6" fill="#1d1b16"/>
+      <rect x="312" y="0" width="34" height="32" rx="6" fill="#e8590c" stroke="#1d1b16" stroke-width="1.6"/>
+      <path d="M329 8v14m-6-6 6 6 6-6" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+      
+    <g transform="translate(0 52)">
+      <path d="M28 0h20l8 8v26a2 2 0 0 1-2 2H28a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2z" fill="#f4f0e6" stroke="#1d1b16" stroke-width="1.6"/>
+      <text x="41" y="24" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="8" fill="#1d1b16">MP4</text>
+      <text x="72" y="23" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#1d1b16">diaporama.mp4</text>
+      <text x="300" y="23" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#6b6455">46,9 Mo</text>
+      <rect x="314" y="2" width="34" height="32" rx="6" fill="#1d1b16"/>
+      <rect x="312" y="0" width="34" height="32" rx="6" fill="#e8590c" stroke="#1d1b16" stroke-width="1.6"/>
+      <path d="M329 8v14m-6-6 6 6 6-6" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    </g>
+  </g>
+
+  <!-- Link pill -->
+  <g transform="translate(690 316)">
+    <rect x="4" y="4" width="356" height="46" rx="10" fill="#1d1b16"/>
+    <rect width="356" height="46" rx="10" fill="#e8590c" stroke="#1d1b16" stroke-width="2.4"/>
+    <path d="M22 23h0" stroke="#fff"/>
+    <g fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round">
+      <path d="M26 26.5l-2 2a4 4 0 0 1-5.6-5.6l3-3a4 4 0 0 1 5.6 0"/>
+      <path d="M28 19.5l2-2a4 4 0 0 1 5.6 5.6l-3 3a4 4 0 0 1-5.6 0"/>
+    </g>
+    <text x="50" y="29" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15" font-weight="600" fill="#fff">share.example.com/s/g06eL31Ut</text>
+  </g>
+</svg>

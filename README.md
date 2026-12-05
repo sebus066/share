@@ -1,23 +1,126 @@
-# share
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg">
+    <img src="docs/banner-light.svg" alt="share. — partagez vos fichiers depuis votre serveur" width="100%">
+  </picture>
+</p>
 
-Application auto-hébergée de partage de fichiers, écrite en Rust (Axum + SQLite).
-Un seul exécutable, sans base de données externe : on l'installe sur son serveur
-et on partage des fichiers par simple lien.
+<p align="center">
+  <img src="https://img.shields.io/badge/Rust-2024-e8590c?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024">
+  <img src="https://img.shields.io/badge/Axum-0.8-1d1b16?style=flat-square" alt="Axum 0.8">
+  <img src="https://img.shields.io/badge/SQLite-embarqu%C3%A9-1d1b16?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite embarqué">
+  <img src="https://img.shields.io/badge/auto--h%C3%A9berg%C3%A9-oui-e8590c?style=flat-square" alt="Auto-hébergé">
+  <img src="https://img.shields.io/badge/Docker-pr%C3%AAt-1d1b16?style=flat-square&logo=docker&logoColor=white" alt="Docker">
+</p>
+
+<p align="center">
+  <b>Le partage de fichiers, chez vous.</b><br>
+  Déposez des fichiers, obtenez un lien, choisissez quand il expire.<br>
+  Pas de cloud, pas de pisteur, pas de base de données à installer : un seul exécutable.
+</p>
+
+<p align="center">
+  <a href="#démarrage-rapide"><b>Démarrage rapide</b></a> ·
+  <a href="#2-installation-depuis-le-code-source-recommandée">Installation serveur</a> ·
+  <a href="#4-https-avec-nginx">HTTPS avec nginx</a> ·
+  <a href="#8-configuration">Configuration</a>
+</p>
+
+<br>
+
+<p align="center">
+  <img src="docs/screenshots/dashboard.png" alt="Tableau de bord de share" width="92%">
+</p>
+
+## Aperçu
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/share-visitor.png" alt="Page de téléchargement"></td>
+    <td width="50%"><img src="docs/screenshots/share-dark.png" alt="Page de téléchargement en mode sombre"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Ce que voit votre destinataire</b> — sans compte, sans pub</sub></td>
+    <td align="center"><sub><b>Mode sombre</b> automatique, selon le système</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/upload.png" alt="Nouveau partage"></td>
+    <td><img src="docs/screenshots/password.png" alt="Partage protégé par mot de passe"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Glisser, déposer, envoyer</b> — reprise auto si la connexion coupe</sub></td>
+    <td align="center"><sub><b>Mot de passe</b> optionnel sur chaque partage</sub></td>
+  </tr>
+</table>
+
+<img align="right" src="docs/screenshots/mobile.png" alt="share sur mobile" width="210">
+
+## Pourquoi share ?
+
+**Vos fichiers restent sur votre machine.** Un NAS, un Raspberry Pi, un VPS à 4 € : share tourne partout où Linux tourne, et rien ne passe par un service tiers.
+
+**Rien à administrer.** Un binaire de 7 Mo, une base SQLite qui se crée toute seule, des migrations appliquées au démarrage. Pas de Node, pas de Postgres, pas de Redis.
+
+**Pensé pour les gros fichiers.** Les envois partent par morceaux de 8 Mo : une coupure Wi-Fi ou un ordinateur mis en veille, et l'envoi reprend là où il s'était arrêté.
+
+**Sécurisé par défaut.** Argon2, protection CSRF, limite de tentatives, CSP stricte, service systemd durci. Les détails sont dans la [section Sécurité](#9-sécurité).
+
+**Une vraie identité.** Un design « papier et encre », lisible et chaleureux, en clair comme en sombre, sur ordinateur comme sur téléphone.
+
+<br clear="right">
 
 ## Fonctions
 
-- Envoi de fichiers volumineux par morceaux de 8 Mo, avec reprise automatique après une coupure
-- Liens de partage aléatoires, avec en option :
-  - une expiration (1 heure, 1 jour, 7 jours, 30 jours ou jamais)
-  - un mot de passe
-  - un nombre maximal de téléchargements
-  - un nom et un message pour le destinataire
-- Tableau de bord : liste des partages, copie du lien, suppression
-- Comptes : le premier compte créé est administrateur ; il crée ensuite les autres
-- Nettoyage automatique des partages expirés, épuisés ou abandonnés
-- Mode sombre, affichage mobile
+| | |
+|---|---|
+| **Liens qui s'autodétruisent** | Expiration après 1 heure, 1 jour, 7 jours, 30 jours, ou jamais |
+| **Mot de passe** | Optionnel, par partage, avec limite de tentatives |
+| **Nombre de téléchargements** | Le lien se ferme tout seul une fois la limite atteinte |
+| **Message au destinataire** | Un titre et un mot affichés sur la page de téléchargement |
+| **Envoi résistant** | Morceaux de 8 Mo, nouvelles tentatives et reprise automatiques |
+| **Multi-utilisateur** | Le premier compte est administrateur et crée les suivants |
+| **Ménage automatique** | Partages expirés, épuisés ou abandonnés supprimés du disque |
+| **Liens propres** | Adresse réelle de la machine, ou votre domaine via `SHARE_BASE_URL` |
 
----
+## Sous le capot
+
+```mermaid
+flowchart LR
+    A["Navigateur"] -- HTTPS --> B["nginx<br/>+ Let's Encrypt"]
+    B -- "127.0.0.1:8080" --> C["share<br/>Rust · Axum"]
+    C --> D[("SQLite<br/>share.db")]
+    C --> E[("Fichiers<br/>uploads/")]
+```
+
+| | |
+|---|---|
+| **Langage** | Rust 2024, environ 1 850 lignes |
+| **Web** | Axum 0.8 + Tokio, pages rendues côté serveur avec Askama |
+| **Données** | SQLite via sqlx, migrations intégrées |
+| **Front** | HTML, CSS et un peu de JavaScript maison : aucune bibliothèque, aucun CDN |
+| **Livrable** | Un exécutable unique, gabarits et fichiers statiques inclus dedans |
+
+## Démarrage rapide
+
+Pour essayer sur votre ordinateur (Rust doit être installé) :
+
+```bash
+git clone https://github.com/sebus066/share.git
+```
+
+```bash
+cd share
+```
+
+```bash
+cargo run --release
+```
+
+L'adresse s'affiche dans le terminal : ouvrez-la et créez votre compte administrateur. Pour une installation durable sur un serveur, suivez le guide ci-dessous.
+
+<br>
+
+# Guide d'installation serveur
 
 ## Sommaire
 
@@ -459,3 +562,10 @@ Structure du code :
 - `static/` : CSS, JavaScript, logo
 - `migrations/` : schéma SQLite
 - `deploy/` : service systemd, configuration et site nginx
+
+---
+
+<p align="center">
+  <img src="static/logo.svg" width="36" alt=""><br>
+  <sub><b>share.</b> — fait avec Rust, pour garder ses fichiers chez soi.</sub>
+</p>
