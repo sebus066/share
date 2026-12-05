@@ -371,7 +371,7 @@ Pour voir les journaux :
 docker compose logs -f
 ```
 
-> Le chiffrement de bout en bout n'est proposé qu'en HTTPS : sur le réseau local en HTTP, la section est grisée. Ajoutez nginx ([section 4](#4-https-avec-nginx)) pour l'activer.
+> Le chiffrement de bout en bout n'est proposé qu'en HTTPS : sur le réseau local en HTTP, la section est grisée. Ajoutez nginx ([section 4](#4-https-avec-nginx)) ou Nginx Proxy Manager ([section 4.7](#47-variante--nginx-proxy-manager)) pour l'activer.
 
 <details>
 <summary><b>Sans docker compose, en une seule commande</b></summary>
@@ -584,6 +584,78 @@ Option : forcer le HTTPS dans les navigateurs (HSTS). Ajoutez cette ligne dans l
 add_header Strict-Transport-Security "max-age=31536000" always;
 ```
 
+
+### 4.7 Variante : Nginx Proxy Manager
+
+Si [Nginx Proxy Manager](https://nginxproxymanager.com) (NPM) tourne déjà dans Docker sur le serveur, il remplace les étapes 4.1 à 4.6. share se branche sur le réseau Docker de NPM et n'ouvre aucun port : on y accède par un nom, par exemple `http://share.lan`.
+
+**1. Trouver le réseau Docker de NPM.** Repérez le nom du conteneur NPM, puis ses réseaux :
+
+```bash
+docker ps --format '{{.Names}}'
+```
+
+```bash
+docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' NOM-DU-CONTENEUR-NPM
+```
+
+Le nom affiché ressemble à `npm_default` ou `nginx-proxy-manager_default`.
+
+**2. Lancer share sur ce réseau.** Dans le dossier `~/share` (si share tournait déjà avec le fichier standard, arrêtez-le d'abord avec `docker compose down` : les données sont conservées) :
+
+```bash
+curl -fsSL -o docker-compose.yml https://raw.githubusercontent.com/sebus066/share/master/deploy/docker-compose.npm.yml
+```
+
+Remplacez `NOM-DU-RESEAU-NPM` par le réseau trouvé, et `share.lan` par le nom voulu :
+
+```bash
+nano docker-compose.yml
+```
+
+```bash
+docker compose up -d
+```
+
+**3. Créer le Proxy Host dans NPM** (interface sur `http://IP-DU-SERVEUR:81`), menu *Hosts › Proxy Hosts › Add Proxy Host* :
+
+| Champ | Valeur |
+|---|---|
+| Domain Names | `share.lan` |
+| Scheme | `http` |
+| Forward Hostname / IP | `share` |
+| Forward Port | `8080` |
+| Block Common Exploits | activé |
+
+Dans l'onglet **Advanced**, collez ces réglages (envois par morceaux et longs téléchargements) puis enregistrez :
+
+```
+client_max_body_size 16m;
+proxy_request_buffering off;
+proxy_read_timeout 300s;
+proxy_send_timeout 300s;
+```
+
+**4. Faire connaître le nom `share.lan`** aux appareils du réseau, au choix :
+
+- dans le DNS local de votre box ou de Pi-hole / AdGuard Home : `share.lan` → IP du serveur ;
+- ou, sur chaque ordinateur, une ligne `192.168.1.20 share.lan` dans le fichier `hosts` (`/etc/hosts` sur Mac et Linux, `C:\Windows\System32\drivers\etc\hosts` sur Windows).
+
+Évitez les noms en `.local`, réservés à la découverte automatique (mDNS). Ouvrez ensuite `http://share.lan` et créez le compte administrateur.
+
+<details>
+<summary><b>HTTPS sur le réseau local, pour activer le chiffrement de bout en bout</b></summary>
+
+Let's Encrypt ne délivre pas de certificat pour un nom comme `share.lan`. La solution : un sous-domaine gratuit [DuckDNS](https://www.duckdns.org) qui pointe vers l'**IP locale** du serveur, et un certificat obtenu par « défi DNS ». Aucun port n'est ouvert sur Internet.
+
+1. Sur duckdns.org, créez un sous-domaine (par exemple `monshare.duckdns.org`) et donnez-lui l'IP locale du serveur (`192.168.1.20`). Notez le *token*.
+2. Dans NPM, *SSL Certificates › Add SSL Certificate › Let's Encrypt* : domaine `monshare.duckdns.org`, cochez **Use a DNS Challenge**, fournisseur **DuckDNS**, collez le token.
+3. Dans le Proxy Host de share : *Domain Names* `monshare.duckdns.org`, onglet **SSL** : ce certificat, et **Force SSL**.
+4. Dans `docker-compose.yml` : `SHARE_BASE_URL: "https://monshare.duckdns.org"` et `SHARE_SECURE_COOKIES: "true"`, puis `docker compose up -d`.
+
+Si le nom ne répond pas depuis le réseau local, la box bloque peut-être les réponses DNS vers une IP locale (protection « DNS rebinding ») : ajoutez une exception pour `duckdns.org` dans ses réglages.
+
+</details>
 ---
 
 ## 5. Mise à jour

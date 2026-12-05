@@ -1,0 +1,34 @@
+# share derrière Nginx Proxy Manager (NPM), sur le même serveur Docker.
+#
+# share n'ouvre aucun port : seul NPM le joint, par le réseau Docker de NPM.
+#   1. Remplacez NOM-DU-RESEAU-NPM par le réseau de NPM (docker network ls).
+#   2. Remplacez share.lan par le nom choisi pour share.
+#   3. docker compose up -d, puis créez le Proxy Host dans NPM (README, section 4.7).
+
+services:
+  share:
+    image: ghcr.io/sebus066/share:latest
+    container_name: share
+    restart: unless-stopped
+    environment:
+      # Adresse mise dans les liens de partage : le nom donné dans NPM.
+      # En HTTPS (certificat dans NPM) : https://share.example.com
+      SHARE_BASE_URL: "http://share.lan"
+      # NPM transmet l'adresse réelle des visiteurs (limite de tentatives).
+      SHARE_TRUST_PROXY: "true"
+      # "true" seulement si le Proxy Host est en HTTPS.
+      SHARE_SECURE_COOKIES: "false"
+      # Taille maximale d'un partage en Mo ; vide = illimitée.
+      SHARE_MAX_SIZE_MB: ""
+    volumes:
+      - share-data:/data
+    networks:
+      - npm
+
+volumes:
+  share-data:
+
+networks:
+  npm:
+    external: true
+    name: NOM-DU-RESEAU-NPM
