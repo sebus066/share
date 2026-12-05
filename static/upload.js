@@ -1,5 +1,6 @@
 // Upload page: sends each file in chunks so large files work and a failed
-// chunk is retried from where the server stopped.
+// chunk is retried from where the server stopped. With end-to-end encryption
+// (crypto.js), each chunk is encrypted in the browser before it leaves.
 
 (() => {
   const CHUNK = 8 * 1024 * 1024;
@@ -18,6 +19,42 @@
 
   let files = [];
   let busy = false;
+
+  // ---- Encryption settings ----
+  const encAlgo = document.getElementById("enc-algo");
+  const encMode = document.getElementById("enc-mode");
+  const encModeRow = document.getElementById("enc-mode-row");
+  const encPassRow = document.getElementById("enc-pass-row");
+  const encPass = document.getElementById("enc-pass");
+  const encNote = document.getElementById("enc-note");
+  const encBox = document.getElementById("enc-box");
+
+  const NOTES = {
+    none: "Les fichiers partent tels quels : le serveur peut les lire.",
+    link: "Fichiers, noms de fichiers et message sont chiffrés dans votre navigateur. La clé est ajoutée au lien après « # » : elle n'est jamais envoyée au serveur. Toute personne qui a le lien complet peut ouvrir les fichiers. Le nom du partage reste lisible par le serveur.",
+    passphrase: "Fichiers, noms de fichiers et message sont chiffrés dans votre navigateur avec une clé tirée de la phrase secrète. Le destinataire devra la saisir : envoyez-la par un autre canal que le lien. Sans elle, personne ne pourra ouvrir les fichiers, pas même vous. Le nom du partage reste lisible par le serveur.",
+  };
+
+  function refreshEnc() {
+    const on = !!encAlgo.value;
+    encModeRow.hidden = !on;
+    encPassRow.hidden = !on || encMode.value !== "passphrase";
+    encNote.textContent = NOTES[on ? encMode.value : "none"];
+    encBox.classList.toggle("on", on);
+  }
+  if (!ShareCrypto.available()) {
+    encAlgo.disabled = true;
+    encBox.classList.add("off");
+    document.getElementById("enc-unavailable").hidden = false;
+  }
+  encAlgo.addEventListener("change", refreshEnc);
+  encMode.addEventListener("change", refreshEnc);
+  document.getElementById("enc-generate").addEventListener("click", () => {
+    encPass.value = ShareCrypto.generatePassphrase();
+    encPass.focus();
+    showError("");
+  });
+  refreshEnc();
 
   const fmt = (b) => {
     const u = ["o", "Ko", "Mo", "Go", "To"];
@@ -99,21 +136,39 @@
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  async function uploadFile(shareId, file, onProgress) {
-    const { res, data } = await api("POST", `/api/shares/${shareId}/files`, { name: file.name, size: file.size });
+  // Body of the chunk that starts at `offset` of the stored file, and the
+  // matching position in the original file (for the progress bar).
+  async function chunkAt(file, offset, index, key) {
+    if (!key) return { body: file.slice(offset, Math.min(offset + CHUNK, file.size)), plainEnd: Math.min(offset + CHUNK, file.size) };
+    const C = ShareCrypto.CHUNK;
+    const i = Math.floor(offset / (C + ShareCrypto.TAG));
+    const start = i * C;
+    const end = Math.min(start + C, file.size);
+    const plain = new Uint8Array(await file.slice(start, end).arrayBuffer());
+    const last = i === ShareCrypto.chunkCount(file.size) - 1;
+    return { body: await key.encryptChunk(index, i, last, plain), plainEnd: end };
+  }
+
+  async function uploadFile(shareId, file, index, key, onProgress) {
+    const meta = key
+      ? { name: await key.encryptName(file.name, index), size: ShareCrypto.encryptedSize(file.size), index }
+      : { name: file.name, size: file.size };
+    const { res, data } = await api("POST", `/api/shares/${shareId}/files`, meta);
     if (!res.ok) throw new Error(data?.error || `Erreur ${res.status}`);
     const fid = data.id;
+    const stored = meta.size;
     let offset = 0;
     let failures = 0;
-    while (offset < file.size) {
-      const end = Math.min(offset + CHUNK, file.size);
+    while (offset < stored) {
       try {
-        const r = await api("PUT", `/api/shares/${shareId}/files/${fid}?offset=${offset}`, file.slice(offset, end), false);
+        const chunk = await chunkAt(file, offset, index, key);
+        const r = await api("PUT", `/api/shares/${shareId}/files/${fid}?offset=${offset}`, chunk.body, false);
         if (r.res.ok || r.res.status === 409) {
           // 409: the server has a different offset; continue from there.
           offset = r.data.uploaded;
           failures = 0;
-          onProgress(offset);
+          const C = ShareCrypto.CHUNK;
+          onProgress(r.res.ok ? chunk.plainEnd : key ? Math.floor(offset / (C + ShareCrypto.TAG)) * C : offset);
           continue;
         }
         if (r.res.status >= 400 && r.res.status < 500) throw Object.assign(new Error(r.data?.error || `Erreur ${r.res.status}`), { fatal: true });
@@ -139,11 +194,19 @@
     const expires = fd.get("expires_in");
     const meta = {
       name: fd.get("name") || null,
-      description: fd.get("description") || null,
+      description: (fd.get("description") || "").trim() || null,
       password: fd.get("password") || null,
       max_downloads: maxDl ? Number(maxDl) : null,
       expires_in: expires ? Number(expires) : null,
     };
+
+    const algo = encAlgo.disabled ? "" : encAlgo.value;
+    const mode = encMode.value;
+    const passphrase = encPass.value;
+    if (algo && mode === "passphrase" && passphrase.trim().length < 10) {
+      encPass.focus();
+      return showError("La phrase secrète doit contenir au moins 10 caractères.");
+    }
 
     busy = true;
     submit.disabled = true;
@@ -160,19 +223,47 @@
     };
 
     try {
+      let key = null;
+      if (algo) {
+        progressText.textContent = "Préparation du chiffrement…";
+        let salt = null;
+        if (mode === "passphrase") {
+          salt = ShareCrypto.randomSalt();
+          key = await ShareCrypto.ShareKey.fromPassphrase(algo, passphrase, ShareCrypto.unb64u(salt));
+        } else {
+          key = ShareCrypto.ShareKey.random(algo);
+        }
+        meta.encryption = { algo, key_mode: mode, salt, check: await key.makeCheck() };
+        if (meta.description) meta.description = await key.encryptMessage(meta.description);
+      }
       const created = await api("POST", "/api/shares", meta);
       if (!created.res.ok) throw new Error(created.data?.error || `Erreur ${created.res.status}`);
       const shareId = created.data.id;
-      for (const f of files) {
-        await uploadFile(shareId, f, update);
+      for (const [index, f] of files.entries()) {
+        await uploadFile(shareId, f, index, key, update);
         done += f.size;
       }
       const fin = await api("POST", `/api/shares/${shareId}/complete`);
       if (!fin.res.ok) throw new Error(fin.data?.error || `Erreur ${fin.res.status}`);
 
-      const url = baseUrl() + fin.data.url;
+      let url = baseUrl() + fin.data.url;
+      let local = fin.data.url;
+      if (key && mode === "link") {
+        const secret = key.linkSecret();
+        url += "#k=" + secret;
+        local += "#k=" + secret;
+        // Lets the dashboard copy the full link later, from this browser only.
+        try { localStorage.setItem("share-key:" + shareId, secret); } catch { /* storage disabled */ }
+        document.getElementById("done-text").textContent =
+          "Ce lien contient la clé de déchiffrement : toute personne qui l'a peut ouvrir les fichiers.";
+      } else if (key) {
+        document.getElementById("done-pass-value").textContent = passphrase;
+        document.getElementById("done-pass").hidden = false;
+        document.getElementById("done-text").textContent =
+          "Envoyez ce lien, et la phrase secrète par un autre moyen.";
+      }
       document.getElementById("share-url").value = url;
-      document.getElementById("share-link").href = fin.data.url;
+      document.getElementById("share-link").href = local;
       document.getElementById("copy-url").addEventListener("click", () => copyText(url));
       form.hidden = true;
       document.getElementById("done").hidden = false;
@@ -181,6 +272,7 @@
       busy = false;
       submit.disabled = false;
       form.querySelectorAll("input, select, textarea").forEach((el) => (el.disabled = false));
+      if (!ShareCrypto.available()) encAlgo.disabled = true;
       renderList();
     }
   });

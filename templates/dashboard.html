@@ -22,6 +22,7 @@
       <a href="/s/{{ s.id }}" class="share-title">{{ s.title }}</a>
       <div class="meta muted small"><span class="mono">/s/{{ s.id }}</span> · créé le {{ s.created }}</div>
       {% if s.protected %}<span class="tag">mot de passe</span>{% endif %}
+      {% if let Some(e) = s.encryption %}<span class="tag tag-enc"><span class="lock" aria-hidden="true"></span>{{ e }}</span>{% endif %}
       {% if !s.active %}<span class="tag tag-off">terminé</span>{% endif %}
     </div>
     <dl class="stats">
@@ -30,7 +31,7 @@
       <div><dt>Expire</dt><dd>{{ s.expires }}</dd></div>
     </dl>
     <div class="share-actions">
-      <button type="button" class="btn btn-small btn-ghost" data-copy="/s/{{ s.id }}">Copier le lien</button>
+      <button type="button" class="btn btn-small btn-ghost" data-copy="/s/{{ s.id }}"{% if s.link_key %} data-key-for="{{ s.id }}"{% endif %}>Copier le lien</button>
       <form method="post" action="/shares/{{ s.id }}/delete" class="inline" data-confirm="Supprimer ce partage et ses fichiers ?">
         <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
         <button type="submit" class="btn btn-small btn-danger" title="Supprimer">Supprimer</button>

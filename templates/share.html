@@ -1,22 +1,53 @@
 {% extends "base.html" %}
 {% block title %}{{ share.title }}{% endblock %}
+{% block head %}{% if share.enc.is_some() %}<script src="/static/crypto.js" defer></script><script src="/static/download.js" defer></script>{% endif %}{% endblock %}
 {% block content %}
-<section class="card ticket">
+<section class="card ticket"{% if let Some(enc) = share.enc %} id="enc-share" data-share="{{ share.id }}" data-algo="{{ enc.algo }}" data-passphrase="{{ enc.passphrase }}" data-salt="{{ enc.salt }}" data-check="{{ enc.check }}" data-owner="{{ is_owner }}"{% if let Some(d) = share.description %} data-message="{{ d }}"{% endif %}{% endif %}>
   <div class="ticket-head">
     <div class="page-head tight">
       <div>
         <p class="eyebrow">Fichiers partagés avec vous</p>
         <h1>{{ share.title }}</h1>
       </div>
-      {% if is_owner %}<button type="button" class="btn btn-small btn-ghost" data-copy="/s/{{ share.id }}">Copier le lien</button>{% endif %}
+      {% if is_owner %}<button type="button" class="btn btn-small btn-ghost" data-copy="/s/{{ share.id }}"{% if let Some(enc) = share.enc %}{% if !enc.passphrase %} data-key-for="{{ share.id }}"{% endif %}{% endif %}>Copier le lien</button>{% endif %}
     </div>
     <div class="chips">
       <span class="chip">{{ files.len() }} fichier{% if files.len() > 1 %}s{% endif %} · {{ share.total_size }}</span>
       {% if let Some(e) = share.expires %}<span class="chip">expire le {{ e }}</span>{% endif %}
       {% if let Some(n) = share.downloads_left %}<span class="chip">{{ n }} téléchargement{% if *n > 1 %}s{% endif %} restant{% if *n > 1 %}s{% endif %}</span>{% endif %}
+      {% if let Some(enc) = share.enc %}<span class="chip chip-enc"><span class="lock" aria-hidden="true"></span>chiffré · {{ enc.label }}</span>{% endif %}
     </div>
-    {% if let Some(d) = share.description %}<p class="description">{{ d }}</p>{% endif %}
+    {% if share.enc.is_some() %}
+      <p class="description" id="enc-message" hidden></p>
+    {% else %}
+      {% if let Some(d) = share.description %}<p class="description">{{ d }}</p>{% endif %}
+    {% endif %}
   </div>
+  {% if let Some(enc) = share.enc %}
+  <div class="enc-gate">
+    <p class="alert" id="enc-error" hidden></p>
+    {% if enc.passphrase %}
+    <form id="enc-pass-form" class="stack" hidden>
+      <p class="muted">Ces fichiers sont chiffrés. Saisissez la phrase secrète que l'expéditeur vous a transmise : elle ne quitte pas votre navigateur.</p>
+      <label>Phrase secrète
+        <input type="password" id="enc-pass" autocomplete="off" required autofocus>
+      </label>
+      <button type="submit" class="btn btn-block" id="enc-pass-submit">Déchiffrer</button>
+    </form>
+    {% endif %}
+  </div>
+  <ul class="file-list enc-files" id="enc-files" hidden>
+  {% for f in files %}
+    <li data-file="{{ f.id }}" data-name="{{ f.name }}" data-bytes="{{ f.bytes }}" data-index="{{ f.index }}">
+      <span class="file-icon" aria-hidden="true">···</span>
+      <span class="file-name">Fichier chiffré</span>
+      <span class="muted file-size">{{ f.size }}</span>
+      <button type="button" class="btn btn-small" data-download disabled>↓<span class="hide-sm"> Télécharger</span></button>
+    </li>
+  {% endfor %}
+  </ul>
+  <p class="muted small enc-foot" id="enc-foot" hidden><span class="lock" aria-hidden="true"></span>Déchiffré dans votre navigateur avec {{ enc.label }}. Le serveur n'a jamais vu le contenu de ces fichiers.</p>
+  {% else %}
   <ul class="file-list">
   {% for f in files %}
     <li>
@@ -27,6 +58,7 @@
     </li>
   {% endfor %}
   </ul>
+  {% endif %}
   {% if is_owner %}<p class="muted small">Vous êtes le propriétaire : vos téléchargements ne sont pas comptés.</p>{% endif %}
 </section>
 {% endblock %}

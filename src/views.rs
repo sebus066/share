@@ -82,6 +82,10 @@ pub struct ShareRow {
     pub created: String,
     pub protected: bool,
     pub active: bool,
+    /// Algorithm name when the share is end-to-end encrypted.
+    pub encryption: Option<&'static str>,
+    /// The key is in the link: the dashboard can only copy it from this browser's storage.
+    pub link_key: bool,
 }
 
 #[derive(Template)]
@@ -107,12 +111,26 @@ pub struct PublicShare {
     pub expires: Option<String>,
     pub downloads_left: Option<i64>,
     pub total_size: String,
+    pub enc: Option<PublicEnc>,
+}
+
+/// What the page script needs to decrypt an end-to-end encrypted share.
+pub struct PublicEnc {
+    pub algo: String,
+    pub label: &'static str,
+    pub passphrase: bool,
+    pub salt: String,
+    pub check: String,
 }
 
 pub struct FileRow {
     pub id: String,
     pub name: String,
     pub size: String,
+    /// Stored size in bytes (ciphertext size for encrypted shares).
+    pub bytes: i64,
+    /// Position in an encrypted share.
+    pub index: i64,
 }
 
 impl FileRow {

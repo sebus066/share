@@ -1,6 +1,13 @@
+# share avec Docker : image prête à l'emploi, rien à compiler.
+#
+#   1. Remplacez IP-DU-SERVEUR ci-dessous par l'adresse de votre serveur.
+#   2. docker compose up -d
+#   3. Ouvrez l'adresse dans un navigateur et créez le compte administrateur.
+
 services:
   share:
-    build: .
+    image: ghcr.io/sebus066/share:latest
+    container_name: share
     restart: unless-stopped
     ports:
       # Réseau local : "8080:8080".
@@ -9,6 +16,7 @@ services:
     environment:
       # Adresse mise dans les liens de partage. Obligatoire avec Docker :
       # dans un conteneur, l'application ne voit pas l'IP réelle du serveur.
+      # Derrière nginx : https://share.example.com
       SHARE_BASE_URL: "http://IP-DU-SERVEUR:8080"
       # Passez ces deux réglages à "true" derrière nginx en HTTPS.
       SHARE_SECURE_COOKIES: "false"
@@ -16,4 +24,8 @@ services:
       # Taille maximale d'un partage en Mo ; vide = illimitée.
       SHARE_MAX_SIZE_MB: ""
     volumes:
-      - ./data:/data
+      # Base de données et fichiers envoyés.
+      - share-data:/data
+
+volumes:
+  share-data:

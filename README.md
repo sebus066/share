@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Axum-0.8-1d1b16?style=flat-square" alt="Axum 0.8">
   <img src="https://img.shields.io/badge/SQLite-embarqu%C3%A9-1d1b16?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite embarqué">
   <img src="https://img.shields.io/badge/auto--h%C3%A9berg%C3%A9-oui-e8590c?style=flat-square" alt="Auto-hébergé">
-  <img src="https://img.shields.io/badge/Docker-pr%C3%AAt-1d1b16?style=flat-square&logo=docker&logoColor=white" alt="Docker">
+  <a href="#3-installation-avec-docker"><img src="https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-1d1b16?style=flat-square&logo=docker&logoColor=white" alt="Docker amd64 | arm64"></a>
 </p>
 
 <p align="center">
@@ -63,6 +63,8 @@
 
 **Pensé pour les gros fichiers.** Les envois partent par morceaux de 8 Mo : une coupure Wi-Fi ou un ordinateur mis en veille, et l'envoi reprend là où il s'était arrêté.
 
+**Chiffré de bout en bout, si vous le voulez.** Les fichiers sont chiffrés dans votre navigateur avant l'envoi, avec l'algorithme de votre choix. Le serveur ne stocke que du charabia : même son administrateur ne peut pas les lire.
+
 **Sécurisé par défaut.** Argon2, protection CSRF, limite de tentatives, CSP stricte, service systemd durci. Les détails sont dans la [section Sécurité](#9-sécurité).
 
 **Une vraie identité.** Un design « papier et encre », lisible et chaleureux, en clair comme en sombre, sur ordinateur comme sur téléphone.
@@ -74,6 +76,7 @@
 | | |
 |---|---|
 | **Liens qui s'autodétruisent** | Expiration après 1 heure, 1 jour, 7 jours, 30 jours, ou jamais |
+| **Chiffrement de bout en bout** | AES-256-GCM, ChaCha20-Poly1305 ou AES-128-GCM, au choix ; clé cachée dans le lien ou phrase secrète |
 | **Mot de passe** | Optionnel, par partage, avec limite de tentatives |
 | **Nombre de téléchargements** | Le lien se ferme tout seul une fois la limite atteinte |
 | **Message au destinataire** | Un titre et un mot affichés sur la page de téléchargement |
@@ -100,9 +103,49 @@ flowchart LR
 | **Front** | HTML, CSS et un peu de JavaScript maison : aucune bibliothèque, aucun CDN |
 | **Livrable** | Un exécutable unique, gabarits et fichiers statiques inclus dedans |
 
+## Chiffrement de bout en bout
+
+À la création d'un partage, la section **Chiffrement de bout en bout** propose :
+
+| Algorithme | Pour qui |
+|---|---|
+| **AES-256-GCM** *(recommandé)* | Le standard le plus répandu, accéléré par le processeur : le plus rapide |
+| **ChaCha20-Poly1305** | L'alternative moderne (WireGuard, TLS 1.3), indépendante d'AES |
+| **AES-128-GCM** | Clé plus courte, sécurité encore largement suffisante |
+
+Et deux façons de transmettre la clé :
+
+- **Cachée dans le lien** : la clé est ajoutée après le `#` (`https://…/s/abc123#k=…`). Les navigateurs n'envoient jamais cette partie au serveur. Qui a le lien complet peut ouvrir les fichiers.
+- **Phrase secrète** : la clé est tirée d'une phrase (PBKDF2-SHA256, 600 000 itérations) que vous envoyez par un autre canal (SMS, téléphone). Le lien seul ne suffit pas. Un bouton génère une phrase solide.
+
+Ce qui est chiffré : le contenu des fichiers, leurs noms et le message au destinataire. Ce qui ne l'est pas : le nom du partage, la taille et le nombre des fichiers, les dates.
+
+<details>
+<summary><b>Détails techniques</b></summary>
+
+- Tout se passe dans le navigateur : `static/crypto.js`, sans aucune bibliothèque externe. AES-GCM passe par Web Crypto ; ChaCha20-Poly1305 (RFC 8439) est implémenté dans ce fichier et vérifié contre les vecteurs de la RFC et contre Node.js.
+- Chaque fichier est découpé en morceaux de 8 Mo chiffrés et authentifiés séparément. L'envoi reprend donc toujours après une coupure, et le téléchargement se déchiffre au fil de l'eau.
+- Le nonce de chaque morceau contient le numéro du fichier et du morceau ; le dernier morceau est marqué, ce qui détecte un fichier tronqué, réordonné ou modifié.
+- Une valeur de contrôle chiffrée permet d'annoncer « phrase incorrecte » avant de télécharger quoi que ce soit.
+- Au-delà de 512 Mo, Chrome et Edge proposent d'enregistrer le fichier directement sur le disque pendant le déchiffrement ; les autres navigateurs le reconstituent en mémoire.
+- La clé d'un partage « clé dans le lien » est gardée dans le navigateur de l'expéditeur, pour que « Copier le lien » du tableau de bord donne le lien complet. Depuis un autre appareil, seul le lien copié à la création fonctionne.
+
+</details>
+
+> Le chiffrement n'est proposé qu'en **HTTPS** (ou sur `localhost`) : les navigateurs réservent leurs fonctions cryptographiques aux pages sécurisées, et sans HTTPS la page elle-même pourrait être modifiée en chemin. Voir la [section 4](#4-https-avec-nginx).
+
 ## Démarrage rapide
 
-Pour essayer sur votre ordinateur (Rust doit être installé) :
+Avec Docker, une seule commande (remplacez l'adresse par celle de votre machine) :
+
+```bash
+docker run -d --name share -p 8080:8080 -e SHARE_BASE_URL=http://192.168.1.20:8080 -v share-data:/data ghcr.io/sebus066/share:latest
+```
+
+Ouvrez `http://192.168.1.20:8080` et créez votre compte administrateur. Pour une installation durable (démarrage automatique, mises à jour, HTTPS), suivez le [guide Docker](#3-installation-avec-docker).
+
+<details>
+<summary><b>Sans Docker, depuis le code source</b> (Rust doit être installé)</summary>
 
 ```bash
 git clone https://github.com/sebus066/share.git
@@ -116,7 +159,9 @@ cd share
 cargo run --release
 ```
 
-L'adresse s'affiche dans le terminal : ouvrez-la et créez votre compte administrateur. Pour une installation durable sur un serveur, suivez le guide ci-dessous.
+L'adresse s'affiche dans le terminal.
+
+</details>
 
 <br>
 
@@ -256,7 +301,147 @@ sudo ufw allow 8080/tcp
 
 ## 3. Installation avec Docker
 
-Alternative à la section 2 si Docker est déjà installé sur le serveur.
+La méthode la plus simple : une image prête à l'emploi, **rien à compiler**. Elle fonctionne sur les serveurs x86-64 et ARM64 (Raspberry Pi 4 et 5, serveurs ARM).
+
+### 3.1 Installer Docker (si besoin)
+
+Passez cette étape si `docker --version` fonctionne déjà.
+
+```bash
+curl -fsSL https://get.docker.com | sudo sh
+```
+
+Autorisez votre utilisateur à se servir de Docker sans `sudo` :
+
+```bash
+sudo usermod -aG docker $USER
+```
+
+Puis déconnectez-vous et reconnectez-vous au serveur pour que ce soit pris en compte.
+
+### 3.2 Lancer share
+
+Créez un dossier pour share et placez-vous dedans :
+
+```bash
+mkdir -p ~/share
+```
+
+```bash
+cd ~/share
+```
+
+Téléchargez le fichier de configuration Docker :
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/sebus066/share/master/docker-compose.yml
+```
+
+Notez l'adresse IP du serveur (la première affichée) :
+
+```bash
+hostname -I
+```
+
+Ouvrez le fichier et remplacez `IP-DU-SERVEUR` par cette adresse, par exemple `http://192.168.1.20:8080` (ou par `https://share.example.com` si vous utilisez nginx, [section 4](#4-https-avec-nginx)). Enregistrez avec `Ctrl+O`, `Entrée`, puis quittez avec `Ctrl+X` :
+
+```bash
+nano docker-compose.yml
+```
+
+Démarrez :
+
+```bash
+docker compose up -d
+```
+
+Docker télécharge l'image et lance share, qui redémarrera tout seul avec le serveur.
+
+### 3.3 Vérifier
+
+```bash
+docker compose ps
+```
+
+La colonne `STATUS` doit indiquer `healthy` au bout de quelques secondes. Ouvrez l'adresse choisie dans un navigateur et **créez tout de suite le compte administrateur**.
+
+Pour voir les journaux :
+
+```bash
+docker compose logs -f
+```
+
+> Le chiffrement de bout en bout n'est proposé qu'en HTTPS : sur le réseau local en HTTP, la section est grisée. Ajoutez nginx ([section 4](#4-https-avec-nginx)) pour l'activer.
+
+<details>
+<summary><b>Sans docker compose, en une seule commande</b></summary>
+
+```bash
+docker run -d --name share --restart unless-stopped -p 8080:8080 -e SHARE_BASE_URL=http://192.168.1.20:8080 -v share-data:/data ghcr.io/sebus066/share:latest
+```
+
+Remplacez l'adresse par celle de votre serveur. Mise à jour : `docker pull ghcr.io/sebus066/share:latest`, puis `docker rm -f share` et relancez la même commande (les données restent dans le volume `share-data`).
+
+</details>
+
+### 3.4 Mettre à jour, sauvegarder, désinstaller (Docker)
+
+Toutes ces commandes se lancent dans le dossier `~/share`.
+
+**Mettre à jour** vers la dernière version :
+
+```bash
+docker compose pull
+```
+
+```bash
+docker compose up -d
+```
+
+**Sauvegarder** les données (base et fichiers) dans une archive du dossier courant :
+
+```bash
+docker compose stop
+```
+
+```bash
+docker run --rm --volumes-from share -v "$PWD":/sauvegarde debian:trixie-slim tar czf /sauvegarde/share-sauvegarde-$(date +%F).tar.gz -C /data .
+```
+
+```bash
+docker compose start
+```
+
+**Restaurer** une sauvegarde (remplacez la date) :
+
+```bash
+docker compose stop
+```
+
+```bash
+docker run --rm --volumes-from share -v "$PWD":/sauvegarde debian:trixie-slim sh -c "rm -rf /data/* && tar xzf /sauvegarde/share-sauvegarde-2026-12-05.tar.gz -C /data"
+```
+
+```bash
+docker compose start
+```
+
+**Désinstaller** en gardant les données :
+
+```bash
+docker compose down
+```
+
+**Attention, étape définitive** : supprimer aussi toutes les données (comptes, partages, fichiers) :
+
+```bash
+docker compose down -v
+```
+
+<details>
+<summary><b>Construire l'image soi-même</b></summary>
+
+Pour une version modifiée du code, ou sans passer par ghcr.io :
 
 ```bash
 git clone https://github.com/sebus066/share.git
@@ -266,23 +451,24 @@ git clone https://github.com/sebus066/share.git
 cd share
 ```
 
-Ouvrez `docker-compose.yml` et remplacez `IP-DU-SERVEUR` par l'adresse de votre serveur (ou par `https://share.example.com` si vous utilisez nginx) :
-
 ```bash
-nano docker-compose.yml
+docker build -t ghcr.io/sebus066/share:latest .
 ```
 
-Puis construisez et démarrez :
+Puis `docker compose up -d` comme ci-dessus : Docker utilise l'image construite sur la machine. Comptez quelques minutes de compilation.
+
+</details>
+
+<details>
+<summary><b>Garder les données dans un dossier plutôt qu'un volume</b></summary>
+
+Remplacez `share-data:/data` par `./data:/data` dans `docker-compose.yml`, puis donnez le dossier à l'utilisateur du conteneur (identifiant 10001) avant de démarrer :
 
 ```bash
-docker compose up -d --build
+mkdir -p data && sudo chown 10001:10001 data
 ```
 
-Les données sont dans le dossier `./data`. Pour voir les journaux :
-
-```bash
-docker compose logs -f
-```
+</details>
 
 ---
 
@@ -422,13 +608,13 @@ sudo install -m 755 target/release/share /usr/local/bin/share
 sudo systemctl restart share
 ```
 
-Les migrations de la base sont appliquées automatiquement au démarrage. Avec Docker : `git pull` puis `docker compose up -d --build`.
+Les migrations de la base sont appliquées automatiquement au démarrage. Avec Docker, voir la [section 3.4](#34-mettre-à-jour-sauvegarder-désinstaller-docker).
 
 ---
 
 ## 6. Sauvegarde
 
-Tout est dans `/var/lib/share` (ou `./data` avec Docker) : la base `share.db` et le dossier `uploads`. Pour une copie cohérente, arrêtez le service le temps de la copie :
+Tout est dans `/var/lib/share` (avec Docker, voir la [section 3.4](#34-mettre-à-jour-sauvegarder-désinstaller-docker)) : la base `share.db` et le dossier `uploads`. Pour une copie cohérente, arrêtez le service le temps de la copie :
 
 ```bash
 sudo systemctl stop share
@@ -488,7 +674,7 @@ Enfin, le dossier du code source :
 rm -rf ~/share
 ```
 
-Avec Docker : `docker compose down` dans le dossier `share`, puis supprimez le dossier (`./data` contient les données).
+Avec Docker, voir la [section 3.4](#34-mettre-à-jour-sauvegarder-désinstaller-docker).
 
 ---
 
@@ -510,6 +696,7 @@ Variables d'environnement, dans `/etc/share/share.env` (installation source) ou 
 
 ## 9. Sécurité
 
+- Chiffrement de bout en bout optionnel (voir [plus haut](#chiffrement-de-bout-en-bout)) : le serveur ne voit ni le contenu ni le nom des fichiers chiffrés
 - Mots de passe hachés avec argon2 ; au plus 4 calculs en parallèle pour éviter la surcharge
 - Limite de tentatives :
   - connexion : 10 échecs par adresse et 20 par compte en 15 minutes
@@ -530,6 +717,8 @@ Pour une exposition sur Internet, le HTTPS ([section 4](#4-https-avec-nginx)) es
 |---|---|
 | La page ne s'ouvre pas | `sudo systemctl status share`, puis `sudo journalctl -u share -n 50`. Vérifiez le pare-feu (`sudo ufw status`) |
 | « Requête refusée : elle ne provient pas de ce site » | Le navigateur envoie une adresse différente de celle du serveur. Derrière nginx, vérifiez que `share-proxy.conf` transmet bien `Host $host` |
+| « Le chiffrement n'est disponible qu'en HTTPS » | Normal sans HTTPS : suivez la [section 4](#4-https-avec-nginx) |
+| « Lien incomplet : la clé de déchiffrement manque » | Le lien a été coupé avant le `#`. Renvoyez le lien complet |
 | « Trop de tentatives » | Attendez 15 minutes, ou redémarrez le service : `sudo systemctl restart share` |
 | Les liens copiés contiennent une mauvaise adresse | Définissez `SHARE_BASE_URL` |
 | Erreur 413 lors d'un envoi derrière nginx | `client_max_body_size` est trop petit : vérifiez que `share-proxy.conf` est bien inclus |
@@ -557,6 +746,8 @@ Structure du code :
 - `src/auth.rs` : installation, connexion, sessions, jetons CSRF
 - `src/ratelimit.rs` : limite de tentatives
 - `src/shares.rs` : partages, envoi par morceaux, téléchargement, nettoyage
+- `static/crypto.js` : chiffrement de bout en bout (AES-GCM, ChaCha20-Poly1305, PBKDF2)
+- `static/upload.js` et `static/download.js` : envoi chiffré, déchiffrement côté destinataire
 - `src/admin.rs` : gestion des utilisateurs
 - `src/views.rs` et `templates/` : pages HTML (Askama)
 - `static/` : CSS, JavaScript, logo

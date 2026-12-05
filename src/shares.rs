@@ -19,8 +19,8 @@ use crate::{
     auth::{AuthUser, CsrfForm, MaybeUser, User, too_many},
     error::{ApiResult, AppError, AppResult},
     ratelimit::{UNLOCK_PER_IP, UNLOCK_PER_SHARE, blocked_message},
-    util::{content_disposition, format_date, format_size, hash_password, now, opt_text, random_id, sanitize_filename, verify_password},
-    views::{DashboardPage, FileRow, MessagePage, Nav, NewPage, PasswordPage, PublicPage, PublicShare, ShareRow, render, render_with_status},
+    util::{content_disposition, format_date, format_size, hash_password, now, is_b64url, opt_text, random_id, sanitize_filename, verify_password},
+    views::{DashboardPage, FileRow, MessagePage, Nav, NewPage, PasswordPage, PublicEnc, PublicPage, PublicShare, ShareRow, render, render_with_status},
 };
 
 const MAX_FILES_PER_SHARE: i64 = 1000;
@@ -40,6 +40,21 @@ struct Share {
     download_count: i64,
     expires_at: Option<i64>,
     completed: bool,
+    enc_algo: Option<String>,
+    enc_key_mode: Option<String>,
+    enc_salt: Option<String>,
+    enc_check: Option<String>,
+}
+
+/// Encryption algorithms the browser may use, with their display names.
+pub const ENC_ALGOS: [(&str, &str); 3] = [
+    ("aes-256-gcm", "AES-256-GCM"),
+    ("chacha20-poly1305", "ChaCha20-Poly1305"),
+    ("aes-128-gcm", "AES-128-GCM"),
+];
+
+pub fn algo_label(algo: &str) -> Option<&'static str> {
+    ENC_ALGOS.iter().find(|(id, _)| *id == algo).map(|(_, label)| *label)
 }
 
 impl Share {
@@ -60,7 +75,8 @@ impl Share {
 
 async fn load_share(state: &AppState, id: &str) -> AppResult<Option<Share>> {
     Ok(sqlx::query_as::<_, Share>(
-        "SELECT id, owner_id, name, description, password_hash, max_downloads, download_count, expires_at, completed
+        "SELECT id, owner_id, name, description, password_hash, max_downloads, download_count, expires_at, completed,
+                enc_algo, enc_key_mode, enc_salt, enc_check
          FROM shares WHERE id = ?",
     )
     .bind(id)
@@ -116,12 +132,14 @@ struct DashRow {
     created_at: i64,
     file_count: i64,
     total_size: i64,
+    enc_algo: Option<String>,
+    enc_key_mode: Option<String>,
 }
 
 pub async fn dashboard(State(state): State<AppState>, AuthUser(user): AuthUser) -> AppResult<Response> {
     let rows = sqlx::query_as::<_, DashRow>(
         "SELECT s.id, s.name, s.password_hash, s.max_downloads, s.download_count, s.expires_at, s.created_at,
-                COUNT(f.id) AS file_count, COALESCE(SUM(f.size), 0) AS total_size
+                COUNT(f.id) AS file_count, COALESCE(SUM(f.size), 0) AS total_size, s.enc_algo, s.enc_key_mode
          FROM shares s LEFT JOIN files f ON f.share_id = s.id
          WHERE s.owner_id = ? AND s.completed = 1
          GROUP BY s.id ORDER BY s.created_at DESC",
@@ -148,6 +166,8 @@ pub async fn dashboard(State(state): State<AppState>, AuthUser(user): AuthUser) 
                 created: format_date(r.created_at),
                 protected: r.password_hash.is_some(),
                 active: !exhausted && !expired,
+                encryption: r.enc_algo.as_deref().and_then(algo_label),
+                link_key: r.enc_key_mode.as_deref() == Some("link"),
                 id: r.id,
             }
         })
@@ -185,6 +205,37 @@ pub struct CreateShare {
     max_downloads: Option<i64>,
     /// Seconds from now; absent means the share never expires.
     expires_in: Option<i64>,
+    /// Present when the browser encrypts the files (end-to-end).
+    encryption: Option<EncryptionReq>,
+}
+
+#[derive(Deserialize)]
+pub struct EncryptionReq {
+    algo: String,
+    key_mode: String,
+    /// PBKDF2 salt (base64url), for the passphrase mode only.
+    salt: Option<String>,
+    /// Key check (base64url ciphertext of a known value).
+    check: String,
+}
+
+/// Validated encryption settings: (algo, key_mode, salt, check).
+type EncSettings = (String, String, Option<String>, String);
+
+fn validate_encryption(req: EncryptionReq) -> AppResult<EncSettings> {
+    let bad = |m: &str| AppError::BadRequest(m.into());
+    if algo_label(&req.algo).is_none() {
+        return Err(bad("Algorithme de chiffrement inconnu."));
+    }
+    let salt = match (req.key_mode.as_str(), req.salt) {
+        ("link", None) => None,
+        ("passphrase", Some(s)) if is_b64url(&s, 64) && s.len() >= 22 => Some(s),
+        _ => return Err(bad("Paramètres de clé invalides.")),
+    };
+    if !is_b64url(&req.check, 128) {
+        return Err(bad("Vérification de clé invalide."));
+    }
+    Ok((req.algo, req.key_mode, salt, req.check))
 }
 
 pub async fn api_create(
@@ -195,7 +246,16 @@ pub async fn api_create(
 ) -> ApiResult<Json<serde_json::Value>> {
     user.check_csrf_header(&headers)?;
     let name = opt_text(req.name, 200)?;
-    let description = opt_text(req.description, 2000)?;
+    let enc = req.encryption.map(validate_encryption).transpose()?;
+    // An encrypted share's message is ciphertext from the browser.
+    let description = match &enc {
+        Some(_) => match req.description.filter(|d| !d.is_empty()) {
+            Some(d) if is_b64url(&d, 12_000) => Some(d),
+            Some(_) => return Err(AppError::BadRequest("Message chiffré invalide.".into()).into()),
+            None => None,
+        },
+        None => opt_text(req.description, 2000)?,
+    };
     if let Some(m) = req.max_downloads
         && m < 1
     {
@@ -216,9 +276,14 @@ pub async fn api_create(
 
     let id = random_id(12);
     let created = now();
+    let (enc_algo, enc_key_mode, enc_salt, enc_check) = match enc {
+        Some((a, m, s, c)) => (Some(a), Some(m), s, Some(c)),
+        None => (None, None, None, None),
+    };
     sqlx::query(
-        "INSERT INTO shares (id, owner_id, name, description, password_hash, max_downloads, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO shares (id, owner_id, name, description, password_hash, max_downloads, expires_at, created_at,
+                             enc_algo, enc_key_mode, enc_salt, enc_check)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&user.id)
@@ -228,6 +293,10 @@ pub async fn api_create(
     .bind(req.max_downloads)
     .bind(req.expires_in.map(|e| created + e))
     .bind(created)
+    .bind(enc_algo)
+    .bind(enc_key_mode)
+    .bind(enc_salt)
+    .bind(enc_check)
     .execute(&state.db)
     .await?;
     tokio::fs::create_dir_all(share_dir(&state, &id)).await?;
@@ -247,6 +316,8 @@ async fn draft_share(state: &AppState, user: &User, id: &str) -> AppResult<Share
 pub struct AddFile {
     name: String,
     size: i64,
+    /// Position of the file in an encrypted share (part of its nonces).
+    index: Option<i64>,
 }
 
 pub async fn api_add_file(
@@ -258,7 +329,17 @@ pub async fn api_add_file(
 ) -> ApiResult<Json<serde_json::Value>> {
     user.check_csrf_header(&headers)?;
     let share = draft_share(&state, &user, &id).await?;
-    let name = sanitize_filename(&req.name).ok_or_else(|| AppError::BadRequest("Nom de fichier invalide.".into()))?;
+    // Encrypted shares get the name as ciphertext, only the browser can read it.
+    let (name, enc_index) = if share.enc_algo.is_some() {
+        let index = req.index.filter(|i| (0..MAX_FILES_PER_SHARE).contains(i));
+        match index {
+            Some(i) if is_b64url(&req.name, 1500) => (req.name, Some(i)),
+            _ => return Err(AppError::BadRequest("Fichier chiffré invalide.".into()).into()),
+        }
+    } else {
+        let name = sanitize_filename(&req.name).ok_or_else(|| AppError::BadRequest("Nom de fichier invalide.".into()))?;
+        (name, None)
+    };
     if req.size < 0 {
         return Err(AppError::BadRequest("Taille invalide.".into()).into());
     }
@@ -267,6 +348,16 @@ pub async fn api_add_file(
             .bind(&share.id)
             .fetch_one(&state.db)
             .await?;
+    if let Some(i) = enc_index {
+        let taken: Option<i64> = sqlx::query_scalar("SELECT 1 FROM files WHERE share_id = ? AND enc_index = ?")
+            .bind(&share.id)
+            .bind(i)
+            .fetch_optional(&state.db)
+            .await?;
+        if taken.is_some() {
+            return Err(AppError::BadRequest("Index de fichier déjà utilisé.".into()).into());
+        }
+    }
     if count >= MAX_FILES_PER_SHARE {
         return Err(AppError::BadRequest(format!("{MAX_FILES_PER_SHARE} fichiers maximum par partage.")).into());
     }
@@ -283,12 +374,13 @@ pub async fn api_add_file(
     let fid = random_id(16);
     tokio::fs::create_dir_all(share_dir(&state, &share.id)).await?;
     tokio::fs::File::create(file_path(&state, &share.id, &fid)).await?;
-    sqlx::query("INSERT INTO files (id, share_id, name, size, created_at) VALUES (?, ?, ?, ?, ?)")
+    sqlx::query("INSERT INTO files (id, share_id, name, size, created_at, enc_index) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(&fid)
         .bind(&share.id)
         .bind(&name)
         .bind(req.size)
         .bind(now())
+        .bind(enc_index)
         .execute(&state.db)
         .await?;
     Ok(Json(json!({ "id": fid })))
@@ -430,12 +522,22 @@ pub async fn public_page(
         return Ok(render(&PasswordPage { nav, title: share.title(), id: share.id, error: None }));
     }
 
-    let files: Vec<(String, String, i64)> =
-        sqlx::query_as("SELECT id, name, size FROM files WHERE share_id = ? ORDER BY name")
+    let files: Vec<(String, String, i64, Option<i64>)> =
+        sqlx::query_as("SELECT id, name, size, enc_index FROM files WHERE share_id = ? ORDER BY enc_index, name")
             .bind(&share.id)
             .fetch_all(&state.db)
             .await?;
     let total: i64 = files.iter().map(|f| f.2).sum();
+    let enc = match (&share.enc_algo, &share.enc_key_mode, &share.enc_check) {
+        (Some(algo), Some(mode), Some(check)) => Some(PublicEnc {
+            label: algo_label(algo).unwrap_or("?"),
+            algo: algo.clone(),
+            passphrase: mode == "passphrase",
+            salt: share.enc_salt.clone().unwrap_or_default(),
+            check: check.clone(),
+        }),
+        _ => None,
+    };
     let is_owner = user.as_ref().is_some_and(|u| u.id == share.owner_id);
     Ok(render(&PublicPage {
         nav,
@@ -446,10 +548,11 @@ pub async fn public_page(
             downloads_left: share.max_downloads.map(|m| m - share.download_count),
             total_size: format_size(total),
             id: share.id,
+            enc,
         },
         files: files
             .into_iter()
-            .map(|(id, name, size)| FileRow { id, name, size: format_size(size) })
+            .map(|(id, name, size, index)| FileRow { id, name, size: format_size(size), bytes: size, index: index.unwrap_or(0) })
             .collect(),
         is_owner,
     }))
@@ -550,6 +653,8 @@ pub async fn download(
         }
     }
 
+    // Encrypted files are fetched and decrypted by the page; the stored name is ciphertext.
+    let name = if share.enc_algo.is_some() { format!("{fid}.chiffre") } else { name };
     let file = tokio::fs::File::open(file_path(&state, &share.id, &fid)).await?;
     Ok((
         [

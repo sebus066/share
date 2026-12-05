@@ -119,6 +119,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let cfg = Config::from_env();
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        std::process::exit(if healthcheck(&cfg.bind) { 0 } else { 1 });
+    }
     tokio::fs::create_dir_all(cfg.uploads_dir()).await?;
 
     let opts = SqliteConnectOptions::new()
@@ -141,6 +144,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!("share écoute sur {bind}, accessible à l'adresse {public}");
+    if std::path::Path::new("/.dockerenv").exists() && std::env::var("SHARE_BASE_URL").is_err() {
+        tracing::warn!(
+            "SHARE_BASE_URL n'est pas défini : dans Docker, l'adresse ci-dessus est celle du conteneur. \
+             Définissez SHARE_BASE_URL (par exemple http://192.168.1.20:8080) pour que les liens copiés fonctionnent."
+        );
+    }
     axum::serve(listener, router(state).into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(shutdown_signal())
         .await?;
@@ -168,6 +177,8 @@ pub fn router(state: AppState) -> Router {
         .route("/static/app.css", get(|| static_file("text/css", include_str!("../static/app.css"))))
         .route("/static/app.js", get(|| static_file("text/javascript", include_str!("../static/app.js"))))
         .route("/static/upload.js", get(|| static_file("text/javascript", include_str!("../static/upload.js"))))
+        .route("/static/crypto.js", get(|| static_file("text/javascript", include_str!("../static/crypto.js"))))
+        .route("/static/download.js", get(|| static_file("text/javascript", include_str!("../static/download.js"))))
         .route("/static/logo.svg", get(|| static_file("image/svg+xml", include_str!("../static/logo.svg"))))
         // Forms and JSON bodies are small. Chunk uploads read the raw body
         // stream, which this limit does not apply to, and enforce sizes themselves.
@@ -234,6 +245,22 @@ fn is_cross_site(headers: &HeaderMap) -> bool {
         }
         _ => false,
     }
+}
+
+/// `share healthcheck` (used by Docker): whether the server answers on its port.
+fn healthcheck(bind: &str) -> bool {
+    use std::io::{Read, Write};
+    let port = bind.parse::<SocketAddr>().map(|a| a.port()).unwrap_or(8080);
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_secs(3)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+    if stream.write_all(b"GET /login HTTP/1.0\r\nHost: localhost\r\n\r\n").is_err() {
+        return false;
+    }
+    let mut head = [0u8; 12];
+    // "HTTP/1.x 2xx" or "3xx" (the sign-in page may redirect to setup).
+    stream.read_exact(&mut head).is_ok() && head.starts_with(b"HTTP/1.") && matches!(head[9], b'2' | b'3')
 }
 
 async fn shutdown_signal() {

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Nouveau partage{% endblock %}
-{% block head %}<script src="/static/upload.js" defer></script>{% endblock %}
+{% block head %}<script src="/static/crypto.js" defer></script><script src="/static/upload.js" defer></script>{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -42,6 +42,35 @@
     <textarea name="description" rows="3" maxlength="2000"></textarea>
   </label>
 
+  <fieldset class="enc-box" id="enc-box">
+    <legend><span class="lock" aria-hidden="true"></span>Chiffrement de bout en bout</legend>
+    <div class="grid">
+      <label>Algorithme
+        <select name="enc_algo" id="enc-algo">
+          <option value="">Aucun chiffrement</option>
+          <option value="aes-256-gcm">AES-256-GCM (recommandé)</option>
+          <option value="chacha20-poly1305">ChaCha20-Poly1305</option>
+          <option value="aes-128-gcm">AES-128-GCM</option>
+        </select>
+      </label>
+      <label id="enc-mode-row" hidden>Clé de déchiffrement
+        <select name="enc_key_mode" id="enc-mode">
+          <option value="link">Cachée dans le lien</option>
+          <option value="passphrase">Phrase secrète, transmise à part</option>
+        </select>
+      </label>
+    </div>
+    <div id="enc-pass-row" hidden>
+      <label for="enc-pass">Phrase secrète <span class="muted">(10 caractères minimum)</span></label>
+      <div class="input-row">
+        <input id="enc-pass" name="enc_pass" class="mono-input" minlength="10" maxlength="200" autocomplete="off" spellcheck="false">
+        <button type="button" class="btn btn-ghost" id="enc-generate">Générer</button>
+      </div>
+    </div>
+    <p class="muted small" id="enc-note">Les fichiers partent tels quels : le serveur peut les lire.</p>
+    <p class="alert" id="enc-unavailable" hidden>Le chiffrement n'est disponible qu'en HTTPS (ou sur localhost) : sans HTTPS, la page elle-même pourrait être modifiée en chemin et le chiffrement ne protégerait rien.</p>
+  </fieldset>
+
   <div id="progress" class="progress" hidden>
     <div class="progress-bar"><span id="progress-fill"></span></div>
     <p id="progress-text" class="muted small"></p>
@@ -53,10 +82,15 @@
 <section id="done" class="card center" hidden>
   <span class="done-mark" aria-hidden="true">✓</span>
   <h2>Votre lien est prêt</h2>
-  <p class="muted">Copiez-le et envoyez-le à qui vous voulez.</p>
+  <p class="muted" id="done-text">Copiez-le et envoyez-le à qui vous voulez.</p>
   <div class="copy-row">
     <input id="share-url" readonly>
     <button type="button" class="btn" id="copy-url">Copier</button>
+  </div>
+  <div id="done-pass" class="secret-box" hidden>
+    <p class="eyebrow">Phrase secrète</p>
+    <p class="mono secret" id="done-pass-value"></p>
+    <p class="muted small">Transmettez-la par un autre moyen que le lien (SMS, téléphone, de vive voix). Elle n'est enregistrée nulle part : si elle est perdue, les fichiers ne pourront plus être ouverts.</p>
   </div>
   <p class="small"><a id="share-link" href="#">Ouvrir le partage</a> · <a href="/new">Nouveau partage</a> · <a href="/">Mes partages</a></p>
 </section>

@@ -110,6 +110,12 @@ pub fn sanitize_filename(raw: &str) -> Option<String> {
     Some(clean.chars().take(255).collect())
 }
 
+/// Whether `s` is non-empty unpadded base64url of at most `max` characters
+/// (how the browser sends ciphertext of encrypted shares).
+pub fn is_b64url(s: &str, max: usize) -> bool {
+    !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// Optional text field from a form or JSON body: trimmed, empty means absent.
 pub fn opt_text(v: Option<String>, max: usize) -> AppResult<Option<String>> {
     match v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
@@ -123,6 +129,15 @@ pub fn opt_text(v: Option<String>, max: usize) -> AppResult<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base64url_check() {
+        assert!(is_b64url("aZ09-_", 10));
+        assert!(!is_b64url("", 10));
+        assert!(!is_b64url("abc=", 10));
+        assert!(!is_b64url("a/b", 10));
+        assert!(!is_b64url("abcdef", 5));
+    }
 
     #[test]
     fn random_ids_have_requested_length_and_alphabet() {
