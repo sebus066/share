@@ -58,6 +58,46 @@ document.addEventListener("click", (e) => {
   copyText(link);
 });
 
+// Disk space of the server (pages with #disk): refreshed every 15 seconds so
+// the figure stays current, and shared with the upload page, which refuses a
+// selection that cannot fit.
+const Disk = (() => {
+  const el = document.getElementById("disk");
+  const listeners = [];
+  let info = el ? { usable: Number(el.dataset.usable), used_pct: Number(el.dataset.used) } : null;
+
+  function apply(d) {
+    info = d;
+    if (!el || !d) return;
+    for (const node of el.querySelectorAll("[data-disk]")) {
+      if (d[node.dataset.disk] !== undefined) node.textContent = d[node.dataset.disk];
+    }
+    const bar = el.querySelector(".disk-bar");
+    bar.firstElementChild.style.width = d.used_pct + "%";
+    bar.setAttribute("aria-valuenow", d.used_pct);
+    bar.setAttribute("aria-label", `Disque utilisé à ${d.used_pct} %`);
+    el.classList.toggle("low", d.low);
+    el.querySelector("[data-disk-warn]").hidden = !d.low;
+    listeners.forEach((f) => f(d));
+  }
+
+  async function refresh() {
+    if (!el) return info;
+    try {
+      const res = await fetch("/api/disk", { credentials: "same-origin" });
+      if (res.ok) apply(await res.json());
+    } catch { /* offline: keep the last figure */ }
+    return info;
+  }
+
+  if (el) {
+    el.querySelector(".disk-bar").firstElementChild.style.width = info.used_pct + "%";
+    setInterval(() => document.visibilityState === "visible" && refresh(), 15000);
+    document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && refresh());
+  }
+  return { get: () => info, refresh, onChange: (f) => listeners.push(f) };
+})();
+
 // Keeps the link's #fragment (the decryption key) across the password form,
 // whose redirect would otherwise drop it.
 document.addEventListener("submit", (e) => {

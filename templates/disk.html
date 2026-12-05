@@ -1,0 +1,10 @@
+{% if let Some(d) = disk %}
+<section class="disk{% if d.low %} low{% endif %}" id="disk" data-usable="{{ d.usable }}" data-used="{{ d.used_pct }}" aria-label="Espace disque du serveur">
+  <div class="disk-head">
+    <span class="disk-label">Espace disque</span>
+    <span class="disk-text"><b data-disk="usable_text">{{ d.usable_text }}</b> disponibles pour les envois<span class="hide-sm"> · <span data-disk="free_text">{{ d.free_text }}</span> libres sur <span data-disk="total_text">{{ d.total_text }}</span></span></span>
+  </div>
+  <div class="disk-bar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ d.used_pct }}" aria-label="Disque utilisé à {{ d.used_pct }} %"><span></span></div>
+  <p class="disk-warn" data-disk-warn{% if !d.low %} hidden{% endif %}>Le disque se remplit : supprimez d'anciens partages ou libérez de la place sur le serveur.</p>
+</section>
+{% endif %}

@@ -6,7 +6,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 
-use crate::auth::User;
+use crate::{auth::User, disk::DiskInfo};
 
 /// Header navigation: who is signed in.
 #[derive(Default)]
@@ -93,6 +93,7 @@ pub struct ShareRow {
 pub struct DashboardPage {
     pub nav: Nav,
     pub shares: Vec<ShareRow>,
+    pub disk: Option<DiskInfo>,
 }
 
 #[derive(Template)]
@@ -102,6 +103,7 @@ pub struct NewPage {
     pub max_size: Option<String>,
     /// 0 when unlimited; read by upload.js.
     pub max_size_bytes: u64,
+    pub disk: Option<DiskInfo>,
 }
 
 pub struct PublicShare {
@@ -176,4 +178,5 @@ pub struct AdminPage {
     pub nav: Nav,
     pub users: Vec<UserRow>,
     pub error: Option<String>,
+    pub disk: Option<DiskInfo>,
 }

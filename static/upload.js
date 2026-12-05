@@ -47,7 +47,8 @@
     encBox.classList.add("off");
     document.getElementById("enc-unavailable").hidden = false;
   }
-  encAlgo.addEventListener("change", refreshEnc);
+  encAlgo.addEventListener("change", () => { refreshEnc(); checkDisk(); });
+  Disk.onChange(() => checkDisk());
   encMode.addEventListener("change", refreshEnc);
   document.getElementById("enc-generate").addEventListener("click", () => {
     encPass.value = ShareCrypto.generatePassphrase();
@@ -66,6 +67,29 @@
   function showError(msg) {
     errorBox.textContent = msg;
     errorBox.hidden = !msg;
+  }
+
+  // Space the selection will take on the server (ciphertext is slightly larger).
+  function neededBytes() {
+    const encrypted = !encAlgo.disabled && encAlgo.value;
+    return files.reduce((s, f) => s + (encrypted ? ShareCrypto.encryptedSize(f.size) : f.size), 0);
+  }
+
+  // Refuses a selection the server's disk cannot hold, as soon as it is made.
+  let diskBlocked = false;
+  function checkDisk() {
+    if (busy) return true;
+    const disk = Disk.get();
+    const need = neededBytes();
+    const tooBig = !!disk && files.length > 0 && need > disk.usable;
+    if (tooBig) {
+      showError(`Pas assez d'espace sur le serveur : votre sélection fait ${fmt(need)}, il reste ${disk.usable_text || fmt(disk.usable)} disponibles.`);
+    } else if (diskBlocked) {
+      showError("");
+    }
+    diskBlocked = tooBig;
+    submit.disabled = tooBig;
+    return !tooBig;
   }
 
   function renderList() {
@@ -93,6 +117,7 @@
       }
       return li;
     }));
+    checkDisk();
   }
 
   function addFiles(fileList) {
@@ -188,6 +213,8 @@
     if (!files.length) return showError("Ajoutez au moins un fichier.");
     const total = files.reduce((s, f) => s + f.size, 0);
     if (maxSize && total > maxSize) return showError(`Le partage dépasse la taille maximale (${fmt(maxSize)}).`);
+    await Disk.refresh();
+    if (!checkDisk()) return;
 
     const fd = new FormData(form);
     const maxDl = fd.get("max_downloads");

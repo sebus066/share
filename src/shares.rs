@@ -172,15 +172,17 @@ pub async fn dashboard(State(state): State<AppState>, AuthUser(user): AuthUser) 
             }
         })
         .collect();
-    Ok(render(&DashboardPage { nav: Nav::from(&user), shares }))
+    let disk = crate::disk::info(&state).await?;
+    Ok(render(&DashboardPage { nav: Nav::from(&user), shares, disk }))
 }
 
-pub async fn new_page(State(state): State<AppState>, AuthUser(user): AuthUser) -> Response {
-    render(&NewPage {
+pub async fn new_page(State(state): State<AppState>, AuthUser(user): AuthUser) -> AppResult<Response> {
+    Ok(render(&NewPage {
         nav: Nav::from(&user),
         max_size: state.cfg.max_share_bytes.map(|b| format_size(b as i64)),
         max_size_bytes: state.cfg.max_share_bytes.unwrap_or(0),
-    })
+        disk: crate::disk::info(&state).await?,
+    }))
 }
 
 pub async fn delete_share(
@@ -371,6 +373,16 @@ pub async fn api_add_file(
         .into());
     }
 
+    if let Some(disk) = crate::disk::info(&state).await?
+        && req.size as u64 > disk.usable
+    {
+        return Err(AppError::BadRequest(format!(
+            "Espace disque insuffisant sur le serveur : il reste {} disponibles pour les envois.",
+            disk.usable_text
+        ))
+        .into());
+    }
+
     let fid = random_id(16);
     tokio::fs::create_dir_all(share_dir(&state, &share.id)).await?;
     tokio::fs::File::create(file_path(&state, &share.id, &fid)).await?;
@@ -412,6 +424,19 @@ pub async fn api_upload_chunk(
             .ok_or(AppError::NotFound)?;
     if q.offset != uploaded {
         return Ok((StatusCode::CONFLICT, Json(json!({ "uploaded": uploaded }))).into_response());
+    }
+
+    // The space was checked when the file was announced; something else may
+    // have filled the disk since.
+    let remaining = (size - q.offset).max(0) as u64;
+    if let Some(space) = crate::disk::space(&state.cfg.data_dir)
+        && space.free < remaining
+    {
+        return Err(AppError::BadRequest(format!(
+            "Le disque du serveur est plein ({} libres) : envoi interrompu.",
+            format_size(space.free as i64)
+        ))
+        .into());
     }
 
     let path = file_path(&state, &share.id, &fid);

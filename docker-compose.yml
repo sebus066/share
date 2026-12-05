@@ -23,6 +23,8 @@ services:
       SHARE_TRUST_PROXY: "false"
       # Taille maximale d'un partage en Mo ; vide = illimitée.
       SHARE_MAX_SIZE_MB: ""
+      # Espace disque toujours laissé libre, en Mo (512 par défaut).
+      SHARE_MIN_FREE_MB: ""
     volumes:
       # Base de données et fichiers envoyés.
       - share-data:/data

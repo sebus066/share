@@ -8,6 +8,7 @@
     <h1>Qu'envoyez-vous ?</h1>
   </div>
 </div>
+{% include "disk.html" %}
 <form id="upload-form" class="card stack" data-max-size="{{ max_size_bytes }}">
   <div id="dropzone" class="dropzone" tabindex="0">
     <input type="file" id="file-input" multiple hidden>

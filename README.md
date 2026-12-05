@@ -82,6 +82,7 @@
 | **Message au destinataire** | Un titre et un mot affichés sur la page de téléchargement |
 | **Envoi résistant** | Morceaux de 8 Mo, nouvelles tentatives et reprise automatiques |
 | **Multi-utilisateur** | Le premier compte est administrateur et crée les suivants |
+| **Espace disque surveillé** | Place restante affichée et mise à jour en continu ; un fichier trop gros pour le disque est refusé avant l'envoi |
 | **Ménage automatique** | Partages expirés, épuisés ou abandonnés supprimés du disque |
 | **Liens propres** | Adresse réelle de la machine, ou votre domaine via `SHARE_BASE_URL` |
 
@@ -762,6 +763,7 @@ Variables d'environnement, dans `/etc/share/share.env` (installation source) ou 
 | `SHARE_SECURE_COOKIES` | `false` | `true` derrière HTTPS |
 | `SHARE_TRUST_PROXY` | `false` | `true` derrière un reverse proxy, pour que la limite de tentatives voie l'adresse réelle des visiteurs (via `X-Forwarded-For`) |
 | `SHARE_MAX_SIZE_MB` | *(aucune)* | Taille maximale d'un partage |
+| `SHARE_MIN_FREE_MB` | `512` | Espace disque toujours laissé libre : un envoi qui l'entamerait est refusé |
 | `RUST_LOG` | `share=info,tower_http=info` | Niveau des journaux |
 
 ---

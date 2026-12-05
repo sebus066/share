@@ -34,7 +34,7 @@ async fn page_with(state: &AppState, me: &User, status: StatusCode, error: Optio
             created: format_date(created),
         })
         .collect();
-    Ok(render_with_status(status, &AdminPage { nav: Nav::from(me), users, error }))
+    Ok(render_with_status(status, &AdminPage { nav: Nav::from(me), users, error, disk: crate::disk::info(state).await? }))
 }
 
 pub async fn page(State(state): State<AppState>, AdminUser(me): AdminUser) -> AppResult<Response> {

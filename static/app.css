@@ -435,6 +435,39 @@ td.actions { text-align: right; white-space: nowrap; }
   font-weight: 600;
 }
 
+/* ---- Disk space ---- */
+
+.disk {
+  margin: -.5rem 0 1.5rem;
+  padding: .7rem .9rem .8rem;
+  background: var(--card);
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+.disk-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; font-size: .88rem; }
+.disk-label {
+  font-family: var(--mono);
+  font-size: .7rem;
+  text-transform: uppercase;
+  letter-spacing: .1em;
+  color: var(--ink-soft);
+}
+.disk-text { color: var(--ink-soft); }
+.disk-text b { color: var(--ink); font-family: var(--mono); }
+.disk-bar {
+  height: 8px;
+  margin-top: .5rem;
+  background: var(--paper-2);
+  border: 1.5px solid var(--line);
+  border-radius: 99px;
+  overflow: hidden;
+}
+.disk-bar span { display: block; height: 100%; width: 0; background: var(--ink); transition: width .4s; }
+.disk.low .disk-bar span { background: var(--danger); }
+.disk.low .disk-text b { color: var(--danger); }
+.disk-warn { margin: .5rem 0 0; font-size: .85rem; color: var(--danger); font-weight: 500; }
+
 /* ---- End-to-end encryption ---- */
 
 .lock {

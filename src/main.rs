@@ -1,6 +1,7 @@
 mod admin;
 mod auth;
 mod error;
+mod disk;
 mod ratelimit;
 mod shares;
 mod util;
@@ -39,6 +40,8 @@ pub struct Config {
     /// Behind a reverse proxy: take the client address from the last
     /// `X-Forwarded-For` entry (added by the proxy) instead of the TCP peer.
     pub trust_proxy: bool,
+    /// Disk space always left free; uploads that would eat into it are refused.
+    pub min_free_bytes: u64,
 }
 
 fn env_flag(v: Option<String>) -> bool {
@@ -86,6 +89,11 @@ impl Config {
                 .and_then(|v| v.parse::<u64>().ok())
                 .filter(|&mb| mb > 0)
                 .map(|mb| mb * 1024 * 1024),
+            min_free_bytes: var("SHARE_MIN_FREE_MB")
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(512)
+                * 1024
+                * 1024,
         }
     }
 
@@ -165,6 +173,7 @@ pub fn router(state: AppState) -> Router {
         .route("/new", get(shares::new_page))
         .route("/shares/{id}/delete", post(shares::delete_share))
         .route("/api/shares", post(shares::api_create))
+        .route("/api/disk", get(disk::api_disk))
         .route("/api/shares/{id}/files", post(shares::api_add_file))
         .route("/api/shares/{id}/files/{fid}", put(shares::api_upload_chunk))
         .route("/api/shares/{id}/complete", post(shares::api_complete))
