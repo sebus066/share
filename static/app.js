@@ -24,6 +24,12 @@ async function copyText(text) {
   }
 }
 
+// Anti-CSRF token of the session, sent with every upload API call.
+function csrfToken() {
+  const meta = document.querySelector('meta[name="csrf-token"]');
+  return (meta && meta.content) || "";
+}
+
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-copy]");
   if (btn) copyText(baseUrl() + btn.dataset.copy);

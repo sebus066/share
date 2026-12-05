@@ -1,7 +1,9 @@
+use std::net::SocketAddr;
+
 use axum::{
     Form,
-    extract::{FromRequestParts, State},
-    http::{StatusCode, request::Parts},
+    extract::{ConnectInfo, FromRequestParts, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     response::{IntoResponse, Redirect, Response},
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
@@ -10,6 +12,7 @@ use serde::Deserialize;
 use crate::{
     AppState,
     error::{AppError, AppResult},
+    ratelimit::{LOGIN_PER_IP, LOGIN_PER_USER, blocked_message},
     util::{hash_password, now, random_id, verify_password},
     views::{LoginPage, Nav, SetupPage, render, render_with_status},
 };
@@ -23,6 +26,39 @@ pub struct User {
     pub id: String,
     pub username: String,
     pub is_admin: bool,
+    /// The session's anti-CSRF token, required on every signed-in action.
+    pub csrf: String,
+}
+
+pub const CSRF_HEADER: &str = "x-csrf-token";
+
+/// Body of forms that only need the CSRF token (delete buttons, sign-out).
+#[derive(Deserialize)]
+pub struct CsrfForm {
+    #[serde(rename = "_csrf", default)]
+    pub csrf: String,
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+impl User {
+    /// Checks the token sent with a form against this session's token.
+    pub fn check_csrf(&self, token: &str) -> AppResult<()> {
+        if !self.csrf.is_empty() && constant_time_eq(self.csrf.as_bytes(), token.as_bytes()) {
+            Ok(())
+        } else {
+            Err(AppError::BadRequest(
+                "Formulaire expiré ou invalide. Rechargez la page et réessayez.".into(),
+            ))
+        }
+    }
+
+    /// Same check for the upload API, which sends the token in a header.
+    pub fn check_csrf_header(&self, headers: &HeaderMap) -> AppResult<()> {
+        self.check_csrf(headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok()).unwrap_or(""))
+    }
 }
 
 /// The signed-in user, if any.
@@ -40,7 +76,7 @@ async fn user_from_parts(parts: &Parts, state: &AppState) -> AppResult<Option<Us
         return Ok(None);
     };
     Ok(sqlx::query_as::<_, User>(
-        "SELECT u.id, u.username, u.is_admin FROM sessions s
+        "SELECT u.id, u.username, u.is_admin, s.csrf_token AS csrf FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token = ? AND s.expires_at > ?",
     )
@@ -99,10 +135,11 @@ async fn has_users(state: &AppState) -> AppResult<bool> {
 
 async fn start_session(state: &AppState, jar: CookieJar, user_id: &str) -> AppResult<CookieJar> {
     let token = random_id(43);
-    sqlx::query("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)")
+    sqlx::query("INSERT INTO sessions (token, user_id, expires_at, csrf_token) VALUES (?, ?, ?, ?)")
         .bind(&token)
         .bind(user_id)
         .bind(now() + SESSION_DAYS * 86_400)
+        .bind(random_id(32))
         .execute(&state.db)
         .await?;
     let cookie = Cookie::build((SESSION_COOKIE, token))
@@ -206,12 +243,38 @@ pub struct LoginForm {
     password: String,
 }
 
+fn login_error(status: StatusCode, username: String, message: String) -> Response {
+    render_with_status(status, &LoginPage { nav: Nav::default(), error: Some(message), username })
+}
+
+/// 429 page with a `Retry-After` header.
+pub fn too_many(mut res: Response, retry_secs: u64) -> Response {
+    *res.status_mut() = StatusCode::TOO_MANY_REQUESTS;
+    if let Ok(v) = HeaderValue::from_str(&retry_secs.to_string()) {
+        res.headers_mut().insert(header::RETRY_AFTER, v);
+    }
+    res
+}
+
 pub async fn login_submit(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     jar: CookieJar,
     Form(f): Form<LoginForm>,
 ) -> AppResult<Response> {
     let username = f.username.trim().to_string();
+    let ip_key = format!("login-ip:{}", state.cfg.client_ip(&headers, peer));
+    let user_key = format!("login-user:{}", username.to_lowercase());
+    // Refuse before running Argon2 at all.
+    if let Err(wait) = state
+        .limiter
+        .check(&ip_key, &LOGIN_PER_IP)
+        .and_then(|_| state.limiter.check(&user_key, &LOGIN_PER_USER))
+    {
+        tracing::warn!("connexion bloquée ({ip_key}, {user_key})");
+        return Ok(too_many(login_error(StatusCode::TOO_MANY_REQUESTS, username, blocked_message(wait)), wait));
+    }
     let row: Option<(String, String)> =
         sqlx::query_as("SELECT id, password_hash FROM users WHERE username = ?")
             .bind(&username)
@@ -222,22 +285,31 @@ pub async fn login_submit(
         None => None,
     };
     let Some(id) = ok_id else {
+        state.limiter.record_failure(&ip_key, &LOGIN_PER_IP);
+        state.limiter.record_failure(&user_key, &LOGIN_PER_USER);
         // Slow down guessing a little.
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-        return Ok(render_with_status(
+        return Ok(login_error(
             StatusCode::UNAUTHORIZED,
-            &LoginPage {
-                nav: Nav::default(),
-                error: Some("Nom d'utilisateur ou mot de passe incorrect.".into()),
-                username,
-            },
+            username,
+            "Nom d'utilisateur ou mot de passe incorrect.".into(),
         ));
     };
+    state.limiter.reset(&ip_key);
+    state.limiter.reset(&user_key);
     let jar = start_session(&state, jar, &id).await?;
     Ok((jar, Redirect::to("/")).into_response())
 }
 
-pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+pub async fn logout(
+    State(state): State<AppState>,
+    MaybeUser(user): MaybeUser,
+    jar: CookieJar,
+    Form(f): Form<CsrfForm>,
+) -> AppResult<Response> {
+    if let Some(u) = &user {
+        u.check_csrf(&f.csrf)?;
+    }
     if let Some(c) = jar.get(SESSION_COOKIE) {
         sqlx::query("DELETE FROM sessions WHERE token = ?")
             .bind(c.value())

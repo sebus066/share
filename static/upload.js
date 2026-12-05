@@ -34,6 +34,11 @@
   function renderList() {
     list.replaceChildren(...files.map((f, i) => {
       const li = document.createElement("li");
+      const icon = document.createElement("span");
+      icon.className = "file-icon";
+      const m = /\.([^.]{1,4})$/.exec(f.name);
+      icon.textContent = m && m.index > 0 ? m[1].toLowerCase() : "fich";
+      li.append(icon);
       const name = document.createElement("span");
       name.className = "file-name";
       name.textContent = f.name;
@@ -80,7 +85,9 @@
   async function api(method, url, body, isJson = true) {
     const res = await fetch(url, {
       method,
-      headers: isJson ? { "Content-Type": "application/json" } : {},
+      headers: isJson
+        ? { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() }
+        : { "X-CSRF-Token": csrfToken() },
       body: isJson ? JSON.stringify(body) : body,
       credentials: "same-origin",
     });

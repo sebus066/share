@@ -1,28 +1,32 @@
 {% extends "base.html" %}
 {% block title %}{{ share.title }}{% endblock %}
 {% block content %}
-<section class="card">
-  <div class="page-head">
-    <div>
-      <h1>{{ share.title }}</h1>
-      <p class="muted small">
-        {{ files.len() }} fichier{% if files.len() > 1 %}s{% endif %} · {{ share.total_size }}
-        {% if let Some(e) = share.expires %} · expire le {{ e }}{% endif %}
-        {% if let Some(n) = share.downloads_left %} · {{ n }} téléchargement{% if *n > 1 %}s{% endif %} restant{% if *n > 1 %}s{% endif %}{% endif %}
-      </p>
+<section class="card ticket">
+  <div class="ticket-head">
+    <div class="page-head tight">
+      <div>
+        <p class="eyebrow">Fichiers partagés avec vous</p>
+        <h1>{{ share.title }}</h1>
+      </div>
+      {% if is_owner %}<button type="button" class="btn btn-small btn-ghost" data-copy="/s/{{ share.id }}">Copier le lien</button>{% endif %}
     </div>
-    {% if is_owner %}<button type="button" class="btn btn-ghost" data-copy="/s/{{ share.id }}">Copier le lien</button>{% endif %}
+    <div class="chips">
+      <span class="chip">{{ files.len() }} fichier{% if files.len() > 1 %}s{% endif %} · {{ share.total_size }}</span>
+      {% if let Some(e) = share.expires %}<span class="chip">expire le {{ e }}</span>{% endif %}
+      {% if let Some(n) = share.downloads_left %}<span class="chip">{{ n }} téléchargement{% if *n > 1 %}s{% endif %} restant{% if *n > 1 %}s{% endif %}</span>{% endif %}
+    </div>
+    {% if let Some(d) = share.description %}<p class="description">{{ d }}</p>{% endif %}
   </div>
-  {% if let Some(d) = share.description %}<p class="description">{{ d }}</p>{% endif %}
   <ul class="file-list">
   {% for f in files %}
     <li>
+      <span class="file-icon" aria-hidden="true">{{ f.ext() }}</span>
       <span class="file-name">{{ f.name }}</span>
-      <span class="muted small">{{ f.size }}</span>
-      <a class="btn btn-small" href="/s/{{ share.id }}/f/{{ f.id }}">Télécharger</a>
+      <span class="muted">{{ f.size }}</span>
+      <a class="btn btn-small" href="/s/{{ share.id }}/f/{{ f.id }}" aria-label="Télécharger {{ f.name }}">↓<span class="hide-sm"> Télécharger</span></a>
     </li>
   {% endfor %}
   </ul>
-  {% if is_owner %}<p class="muted small">Vos propres téléchargements ne sont pas comptés.</p>{% endif %}
+  {% if is_owner %}<p class="muted small">Vous êtes le propriétaire : vos téléchargements ne sont pas comptés.</p>{% endif %}
 </section>
 {% endblock %}

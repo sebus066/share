@@ -13,11 +13,13 @@ use crate::auth::User;
 pub struct Nav {
     pub username: Option<String>,
     pub is_admin: bool,
+    /// Anti-CSRF token of the session (empty when signed out).
+    pub csrf: String,
 }
 
 impl Nav {
     pub fn from(u: &User) -> Self {
-        Nav { username: Some(u.username.clone()), is_admin: u.is_admin }
+        Nav { username: Some(u.username.clone()), is_admin: u.is_admin, csrf: u.csrf.clone() }
     }
 
     /// Address used to build share links (see `Config::public_url`).
@@ -111,6 +113,16 @@ pub struct FileRow {
     pub id: String,
     pub name: String,
     pub size: String,
+}
+
+impl FileRow {
+    /// Short extension shown on the file icon ("pdf", "zip"…), or "fich".
+    pub fn ext(&self) -> String {
+        match self.name.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() && (1..=4).contains(&ext.chars().count()) => ext.to_lowercase(),
+            _ => "fich".into(),
+        }
+    }
 }
 
 #[derive(Template)]

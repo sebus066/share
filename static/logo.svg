@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .back { fill: #1d1b16; } .edge { stroke: #1d1b16; }
+    @media (prefers-color-scheme: dark) { .back { fill: #f1ebdc; } .edge { stroke: #000; } }
+  </style>
+  <rect class="back" x="2" y="7" width="22" height="22" rx="3"/>
+  <rect class="edge" x="8" y="2" width="22" height="22" rx="3" fill="#e8590c" stroke-width="2"/>
+  <path d="M14 17.5 23.5 8M17 8h6.5v6.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

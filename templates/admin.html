@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Administration{% endblock %}
 {% block content %}
-<h1>Utilisateurs</h1>
+<div class="page-head"><div><p class="eyebrow">Administration</p><h1>Utilisateurs</h1></div></div>
 <div class="table-wrap card flush">
 <table>
   <thead><tr><th>Nom</th><th>Rôle</th><th>Partages</th><th>Créé le</th><th></th></tr></thead>
@@ -15,6 +15,7 @@
       <td class="actions">
         {% if !u.is_me %}
         <form method="post" action="/admin/users/{{ u.id }}/delete" class="inline" data-confirm="Supprimer {{ u.username }} et tous ses partages ?">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
           <button type="submit" class="btn btn-small btn-danger">Supprimer</button>
         </form>
         {% endif %}
@@ -29,6 +30,7 @@
   <h2>Ajouter un utilisateur</h2>
   {% if let Some(e) = error %}<p class="alert">{{ e }}</p>{% endif %}
   <form method="post" action="/admin/users" class="stack">
+    <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
     <label>Nom d'utilisateur <input name="username" required maxlength="64" autocomplete="off"></label>
     <label>Mot de passe <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
     <label class="check"><input type="checkbox" name="is_admin" value="1"> Administrateur</label>

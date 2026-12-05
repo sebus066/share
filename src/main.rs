@@ -1,16 +1,17 @@
 mod admin;
 mod auth;
 mod error;
+mod ratelimit;
 mod shares;
 mod util;
 mod views;
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
     Router,
     extract::{DefaultBodyLimit, Request},
-    http::{HeaderValue, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -23,6 +24,7 @@ use tracing_subscriber::EnvFilter;
 pub struct AppState {
     pub db: sqlx::SqlitePool,
     pub cfg: Arc<Config>,
+    pub limiter: Arc<ratelimit::RateLimiter>,
 }
 
 pub struct Config {
@@ -34,6 +36,13 @@ pub struct Config {
     pub max_share_bytes: Option<u64>,
     /// Address put in share links, e.g. `http://192.168.1.20:8080`.
     pub public_url: String,
+    /// Behind a reverse proxy: take the client address from the last
+    /// `X-Forwarded-For` entry (added by the proxy) instead of the TCP peer.
+    pub trust_proxy: bool,
+}
+
+fn env_flag(v: Option<String>) -> bool {
+    v.map(|v| matches!(v.to_lowercase().as_str(), "1" | "true" | "yes")).unwrap_or(false)
 }
 
 /// The machine's address on the local network: the source address the OS
@@ -71,9 +80,8 @@ impl Config {
             public_url: public_url(var("SHARE_BASE_URL"), &bind),
             bind,
             data_dir: var("SHARE_DATA_DIR").unwrap_or_else(|| "./data".into()).into(),
-            secure_cookies: var("SHARE_SECURE_COOKIES")
-                .map(|v| matches!(v.to_lowercase().as_str(), "1" | "true" | "yes"))
-                .unwrap_or(false),
+            secure_cookies: env_flag(var("SHARE_SECURE_COOKIES")),
+            trust_proxy: env_flag(var("SHARE_TRUST_PROXY")),
             max_share_bytes: var("SHARE_MAX_SIZE_MB")
                 .and_then(|v| v.parse::<u64>().ok())
                 .filter(|&mb| mb > 0)
@@ -83,6 +91,21 @@ impl Config {
 
     pub fn uploads_dir(&self) -> PathBuf {
         self.data_dir.join("uploads")
+    }
+
+    /// Address used to count failed attempts per client.
+    pub fn client_ip(&self, headers: &HeaderMap, peer: SocketAddr) -> String {
+        if self.trust_proxy
+            && let Some(ip) = headers
+                .get("x-forwarded-for")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.rsplit(',').next())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            return ip.to_string();
+        }
+        peer.ip().to_string()
     }
 }
 
@@ -113,12 +136,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bind = cfg.bind.clone();
     views::set_base_url(cfg.public_url.clone());
     let public = cfg.public_url.clone();
-    let state = AppState { db, cfg: Arc::new(cfg) };
+    let state = AppState { db, cfg: Arc::new(cfg), limiter: Arc::default() };
     tokio::spawn(shares::cleanup_loop(state.clone()));
 
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!("share écoute sur {bind}, accessible à l'adresse {public}");
-    axum::serve(listener, router(state))
+    axum::serve(listener, router(state).into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
@@ -145,9 +168,11 @@ pub fn router(state: AppState) -> Router {
         .route("/static/app.css", get(|| static_file("text/css", include_str!("../static/app.css"))))
         .route("/static/app.js", get(|| static_file("text/javascript", include_str!("../static/app.js"))))
         .route("/static/upload.js", get(|| static_file("text/javascript", include_str!("../static/upload.js"))))
+        .route("/static/logo.svg", get(|| static_file("image/svg+xml", include_str!("../static/logo.svg"))))
         // Forms and JSON bodies are small. Chunk uploads read the raw body
         // stream, which this limit does not apply to, and enforce sizes themselves.
         .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(middleware::from_fn(reject_cross_site))
         .layer(middleware::from_fn(security_headers))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
@@ -181,6 +206,33 @@ async fn security_headers(req: Request, next: Next) -> Response {
     res
 }
 
+/// Refuses state-changing requests sent from another site, including other
+/// apps on the same machine (another port is a different origin). Browsers say
+/// where a request comes from in `Sec-Fetch-Site`, or else in `Origin`.
+/// Requests with neither header (curl, scripts) are let through: they carry no
+/// victim's cookies. Signed-in actions are also protected by a CSRF token.
+async fn reject_cross_site(req: Request, next: Next) -> Response {
+    if !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) && is_cross_site(req.headers()) {
+        tracing::warn!("requête intersite refusée : {} {}", req.method(), req.uri().path());
+        return (StatusCode::FORBIDDEN, "Requête refusée : elle ne provient pas de ce site.").into_response();
+    }
+    next.run(req).await
+}
+
+fn is_cross_site(headers: &HeaderMap) -> bool {
+    let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(site) = get("sec-fetch-site") {
+        return !matches!(site, "same-origin" | "none");
+    }
+    match (get("origin"), get("host")) {
+        (Some(origin), Some(host)) => {
+            let origin_host = origin.split_once("://").map(|(_, h)| h).unwrap_or(origin);
+            !origin_host.eq_ignore_ascii_case(host)
+        }
+        _ => false,
+    }
+}
+
 async fn shutdown_signal() {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
@@ -198,7 +250,27 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
-    use super::public_url;
+    use super::{is_cross_site, public_url};
+    use axum::http::HeaderMap;
+
+    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, v.parse().unwrap());
+        }
+        h
+    }
+
+    #[test]
+    fn cross_site_detection() {
+        assert!(!is_cross_site(&headers(&[("sec-fetch-site", "same-origin")])));
+        assert!(!is_cross_site(&headers(&[("sec-fetch-site", "none")])));
+        assert!(is_cross_site(&headers(&[("sec-fetch-site", "same-site")])));
+        assert!(is_cross_site(&headers(&[("sec-fetch-site", "cross-site")])));
+        assert!(!is_cross_site(&headers(&[("origin", "http://192.168.1.44:8090"), ("host", "192.168.1.44:8090")])));
+        assert!(is_cross_site(&headers(&[("origin", "http://192.168.1.44:8777"), ("host", "192.168.1.44:8090")])));
+        assert!(!is_cross_site(&headers(&[])));
+    }
 
     #[test]
     fn public_url_prefers_explicit_base() {

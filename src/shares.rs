@@ -1,10 +1,10 @@
-use std::{io::SeekFrom, path::PathBuf, time::Duration};
+use std::{io::SeekFrom, net::SocketAddr, path::PathBuf, time::Duration};
 
 use axum::{
     Form, Json,
     body::Body,
-    extract::{Path, Query, State},
-    http::{StatusCode, header},
+    extract::{ConnectInfo, Path, Query, State},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
@@ -16,8 +16,9 @@ use tokio_util::io::ReaderStream;
 
 use crate::{
     AppState,
-    auth::{AuthUser, MaybeUser, User},
+    auth::{AuthUser, CsrfForm, MaybeUser, User, too_many},
     error::{ApiResult, AppError, AppResult},
+    ratelimit::{UNLOCK_PER_IP, UNLOCK_PER_SHARE, blocked_message},
     util::{content_disposition, format_date, format_size, hash_password, now, opt_text, random_id, sanitize_filename, verify_password},
     views::{DashboardPage, FileRow, MessagePage, Nav, NewPage, PasswordPage, PublicPage, PublicShare, ShareRow, render, render_with_status},
 };
@@ -166,7 +167,9 @@ pub async fn delete_share(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
+    Form(f): Form<CsrfForm>,
 ) -> AppResult<Redirect> {
+    user.check_csrf(&f.csrf)?;
     let share = owned_share(&state, &user, &id).await?;
     delete_shares(&state, &[share.id]).await?;
     Ok(Redirect::to("/"))
@@ -187,8 +190,10 @@ pub struct CreateShare {
 pub async fn api_create(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
+    headers: HeaderMap,
     Json(req): Json<CreateShare>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    user.check_csrf_header(&headers)?;
     let name = opt_text(req.name, 200)?;
     let description = opt_text(req.description, 2000)?;
     if let Some(m) = req.max_downloads
@@ -248,8 +253,10 @@ pub async fn api_add_file(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
+    headers: HeaderMap,
     Json(req): Json<AddFile>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    user.check_csrf_header(&headers)?;
     let share = draft_share(&state, &user, &id).await?;
     let name = sanitize_filename(&req.name).ok_or_else(|| AppError::BadRequest("Nom de fichier invalide.".into()))?;
     if req.size < 0 {
@@ -299,8 +306,10 @@ pub async fn api_upload_chunk(
     AuthUser(user): AuthUser,
     Path((id, fid)): Path<(String, String)>,
     Query(q): Query<ChunkQuery>,
+    headers: HeaderMap,
     body: Body,
 ) -> ApiResult<Response> {
+    user.check_csrf_header(&headers)?;
     let share = draft_share(&state, &user, &id).await?;
     let (size, uploaded): (i64, i64) =
         sqlx::query_as("SELECT size, uploaded FROM files WHERE id = ? AND share_id = ?")
@@ -354,7 +363,9 @@ pub async fn api_complete(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
+    headers: HeaderMap,
 ) -> ApiResult<Json<serde_json::Value>> {
+    user.check_csrf_header(&headers)?;
     let share = draft_share(&state, &user, &id).await?;
     let (count, incomplete): (i64, i64) =
         sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(uploaded <> size), 0) FROM files WHERE share_id = ?")
@@ -451,6 +462,8 @@ pub struct UnlockForm {
 
 pub async fn unlock(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     MaybeUser(user): MaybeUser,
     jar: CookieJar,
     Path(id): Path<String>,
@@ -463,7 +476,20 @@ pub async fn unlock(
     let Some(hash) = share.password_hash.clone() else {
         return Ok(Redirect::to(&format!("/s/{}", share.id)).into_response());
     };
+    let ip_key = format!("unlock-ip:{}:{}", state.cfg.client_ip(&headers, peer), share.id);
+    let share_key = format!("unlock-share:{}", share.id);
+    if let Err(wait) = state
+        .limiter
+        .check(&ip_key, &UNLOCK_PER_IP)
+        .and_then(|_| state.limiter.check(&share_key, &UNLOCK_PER_SHARE))
+    {
+        tracing::warn!("déverrouillage bloqué ({ip_key})");
+        let page = render(&PasswordPage { nav, title: share.title(), id: share.id, error: Some(blocked_message(wait)) });
+        return Ok(too_many(page, wait));
+    }
     if !verify_password(f.password, hash).await? {
+        state.limiter.record_failure(&ip_key, &UNLOCK_PER_IP);
+        state.limiter.record_failure(&share_key, &UNLOCK_PER_SHARE);
         tokio::time::sleep(Duration::from_millis(400)).await;
         return Ok(render_with_status(
             StatusCode::UNAUTHORIZED,
@@ -471,6 +497,7 @@ pub async fn unlock(
         ));
     }
 
+    state.limiter.reset(&ip_key);
     let token = random_id(43);
     sqlx::query("INSERT INTO share_access (token, share_id, expires_at) VALUES (?, ?, ?)")
         .bind(&token)
@@ -565,6 +592,7 @@ pub async fn cleanup(state: &AppState) -> AppResult<()> {
         tracing::info!("nettoyage : suppression de {} partage(s)", ids.len());
     }
     delete_shares(state, &ids).await?;
+    state.limiter.prune();
     sqlx::query("DELETE FROM sessions WHERE expires_at <= ?").bind(t).execute(&state.db).await?;
     sqlx::query("DELETE FROM share_access WHERE expires_at <= ?").bind(t).execute(&state.db).await?;
     Ok(())

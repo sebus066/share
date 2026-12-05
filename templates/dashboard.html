@@ -2,42 +2,42 @@
 {% block title %}Mes partages{% endblock %}
 {% block content %}
 <div class="page-head">
-  <h1>Mes partages</h1>
-  <a href="/new" class="btn">Nouveau partage</a>
+  <div>
+    <p class="eyebrow">{{ shares.len() }} partage{% if shares.len() > 1 %}s{% endif %}</p>
+    <h1>Mes partages</h1>
+  </div>
+  <a href="/new" class="btn">+ Nouveau partage</a>
 </div>
 {% if shares.is_empty() %}
-<section class="card center empty">
-  <p>Vous n'avez encore aucun partage.</p>
+<section class="card empty">
+  <p class="display">Rien ici pour l'instant.</p>
+  <p class="muted">Envoyez un ou plusieurs fichiers et obtenez un lien à partager.</p>
   <a href="/new" class="btn">Envoyer des fichiers</a>
 </section>
 {% else %}
-<div class="table-wrap card flush">
-<table>
-  <thead>
-    <tr><th>Partage</th><th>Fichiers</th><th>Téléchargements</th><th>Expire</th><th></th></tr>
-  </thead>
-  <tbody>
-  {% for s in shares %}
-    <tr{% if !s.active %} class="inactive"{% endif %}>
-      <td>
-        <a href="/s/{{ s.id }}" class="share-title">{{ s.title }}</a>
-        {% if s.protected %}<span class="tag" title="Protégé par mot de passe">mot de passe</span>{% endif %}
-        {% if !s.active %}<span class="tag tag-off">terminé</span>{% endif %}
-        <div class="muted small">Créé le {{ s.created }}</div>
-      </td>
-      <td>{{ s.files }} · {{ s.size }}</td>
-      <td>{{ s.downloads }}</td>
-      <td>{{ s.expires }}</td>
-      <td class="actions">
-        <button type="button" class="btn btn-small btn-ghost" data-copy="/s/{{ s.id }}">Copier le lien</button>
-        <form method="post" action="/shares/{{ s.id }}/delete" class="inline" data-confirm="Supprimer ce partage et ses fichiers ?">
-          <button type="submit" class="btn btn-small btn-danger">Supprimer</button>
-        </form>
-      </td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
-</div>
+<ul class="shares">
+{% for s in shares %}
+  <li class="share-card{% if !s.active %} inactive{% endif %}">
+    <div>
+      <a href="/s/{{ s.id }}" class="share-title">{{ s.title }}</a>
+      <div class="meta muted small"><span class="mono">/s/{{ s.id }}</span> · créé le {{ s.created }}</div>
+      {% if s.protected %}<span class="tag">mot de passe</span>{% endif %}
+      {% if !s.active %}<span class="tag tag-off">terminé</span>{% endif %}
+    </div>
+    <dl class="stats">
+      <div><dt>Contenu</dt><dd>{{ s.files }} fich. · {{ s.size }}</dd></div>
+      <div><dt>Téléchargés</dt><dd>{{ s.downloads }}</dd></div>
+      <div><dt>Expire</dt><dd>{{ s.expires }}</dd></div>
+    </dl>
+    <div class="share-actions">
+      <button type="button" class="btn btn-small btn-ghost" data-copy="/s/{{ s.id }}">Copier le lien</button>
+      <form method="post" action="/shares/{{ s.id }}/delete" class="inline" data-confirm="Supprimer ce partage et ses fichiers ?">
+        <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
+        <button type="submit" class="btn btn-small btn-danger" title="Supprimer">Supprimer</button>
+      </form>
+    </div>
+  </li>
+{% endfor %}
+</ul>
 {% endif %}
 {% endblock %}

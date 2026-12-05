@@ -30,8 +30,20 @@ pub fn random_id(len: usize) -> String {
     out
 }
 
+/// At most this many Argon2 computations run at once, so a flood of sign-in
+/// attempts cannot take every CPU core (each one is deliberately slow).
+static ARGON2_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+async fn argon2_slot() -> AppResult<tokio::sync::SemaphorePermit<'static>> {
+    ARGON2_SLOTS
+        .acquire()
+        .await
+        .map_err(|e| AppError::Internal(format!("argon2 : {e}")))
+}
+
 /// Hashes on a blocking thread: Argon2 is deliberately slow.
 pub async fn hash_password(password: String) -> AppResult<String> {
+    let _slot = argon2_slot().await?;
     tokio::task::spawn_blocking(move || {
         Argon2::default()
             .hash_password(password.as_bytes())
@@ -42,6 +54,7 @@ pub async fn hash_password(password: String) -> AppResult<String> {
 }
 
 pub async fn verify_password(password: String, hash: String) -> AppResult<bool> {
+    let _slot = argon2_slot().await?;
     Ok(tokio::task::spawn_blocking(move || {
         Argon2::default()
             .verify_password(password.as_bytes(), hash.as_str())
