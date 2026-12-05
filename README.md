@@ -21,7 +21,7 @@ Application auto-hébergée de partage de fichiers, écrite en Rust (Axum + SQLi
 cargo run
 ```
 
-Puis ouvrir http://localhost:8080. À la première visite, l'application demande de créer le compte administrateur.
+L'adresse à ouvrir (l'IP de la machine sur le réseau local, par exemple http://192.168.1.20:8080) s'affiche au démarrage. À la première visite, l'application demande de créer le compte administrateur.
 
 ## Docker
 
@@ -36,6 +36,7 @@ Les données (base SQLite et fichiers) sont stockées dans `./data`.
 | Variable | Défaut | Rôle |
 |---|---|---|
 | `SHARE_BIND` | `0.0.0.0:8080` | Adresse d'écoute |
+| `SHARE_BASE_URL` | *(adresse réseau de la machine)* | Adresse mise dans les liens de partage, par exemple `https://share.mondomaine.fr`. Sans elle, l'application utilise l'adresse IP réelle de la machine sur le réseau local |
 | `SHARE_DATA_DIR` | `./data` | Dossier de la base et des fichiers |
 | `SHARE_SECURE_COOKIES` | `false` | À mettre à `true` derrière HTTPS |
 | `SHARE_MAX_SIZE_MB` | *(aucune)* | Taille maximale d'un partage |

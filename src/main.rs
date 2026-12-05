@@ -32,13 +32,44 @@ pub struct Config {
     pub secure_cookies: bool,
     /// Maximum total size of one share, in bytes. `None` means unlimited.
     pub max_share_bytes: Option<u64>,
+    /// Address put in share links, e.g. `http://192.168.1.20:8080`.
+    pub public_url: String,
+}
+
+/// The machine's address on the local network: the source address the OS
+/// would use to reach the internet. Connecting a UDP socket sends nothing.
+fn lan_ip() -> Option<std::net::IpAddr> {
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("8.8.8.8:80").ok()?;
+    let ip = sock.local_addr().ok()?.ip();
+    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
+}
+
+/// `SHARE_BASE_URL` if set; otherwise built from the listening address, with
+/// the machine's real network address instead of `0.0.0.0` or `localhost`.
+fn public_url(base: Option<String>, bind: &str) -> String {
+    if let Some(b) = base {
+        return b.trim_end_matches('/').to_string();
+    }
+    let addr: Option<std::net::SocketAddr> = bind.parse().ok();
+    let port = addr.map(|a| a.port()).unwrap_or(8080);
+    let host = match addr.map(|a| a.ip()) {
+        Some(ip) if !ip.is_unspecified() && !ip.is_loopback() => ip,
+        _ => lan_ip().unwrap_or(std::net::IpAddr::from([127, 0, 0, 1])),
+    };
+    match host {
+        std::net::IpAddr::V6(v6) => format!("http://[{v6}]:{port}"),
+        v4 => format!("http://{v4}:{port}"),
+    }
 }
 
 impl Config {
     fn from_env() -> Self {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        let bind = var("SHARE_BIND").unwrap_or_else(|| "0.0.0.0:8080".into());
         Config {
-            bind: var("SHARE_BIND").unwrap_or_else(|| "0.0.0.0:8080".into()),
+            public_url: public_url(var("SHARE_BASE_URL"), &bind),
+            bind,
             data_dir: var("SHARE_DATA_DIR").unwrap_or_else(|| "./data".into()).into(),
             secure_cookies: var("SHARE_SECURE_COOKIES")
                 .map(|v| matches!(v.to_lowercase().as_str(), "1" | "true" | "yes"))
@@ -80,11 +111,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::migrate!("./migrations").run(&db).await?;
 
     let bind = cfg.bind.clone();
+    views::set_base_url(cfg.public_url.clone());
+    let public = cfg.public_url.clone();
     let state = AppState { db, cfg: Arc::new(cfg) };
     tokio::spawn(shares::cleanup_loop(state.clone()));
 
     let listener = tokio::net::TcpListener::bind(&bind).await?;
-    tracing::info!("share écoute sur http://{bind}");
+    tracing::info!("share écoute sur {bind}, accessible à l'adresse {public}");
     axum::serve(listener, router(state))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
@@ -124,7 +157,8 @@ async fn static_file(content_type: &'static str, body: &'static str) -> Response
     (
         [
             (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, "public, max-age=3600"),
+            // Revalidate every time so updates show up at once (the files are tiny).
+            (header::CACHE_CONTROL, "no-cache"),
         ],
         body,
     )
@@ -160,4 +194,28 @@ async fn shutdown_signal() {
     #[cfg(not(unix))]
     let term = std::future::pending::<()>();
     tokio::select! { _ = ctrl_c => {}, _ = term => {} }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::public_url;
+
+    #[test]
+    fn public_url_prefers_explicit_base() {
+        assert_eq!(public_url(Some("https://share.example.org/".into()), "0.0.0.0:8080"), "https://share.example.org");
+    }
+
+    #[test]
+    fn public_url_keeps_a_specific_bind_address() {
+        assert_eq!(public_url(None, "192.168.1.20:9000"), "http://192.168.1.20:9000");
+    }
+
+    #[test]
+    fn public_url_replaces_wildcard_and_loopback() {
+        for bind in ["0.0.0.0:8080", "127.0.0.1:8080"] {
+            let url = public_url(None, bind);
+            assert!(url.ends_with(":8080"), "{url}");
+            assert!(!url.contains("0.0.0.0"), "{url}");
+        }
+    }
 }

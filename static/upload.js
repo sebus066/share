@@ -163,7 +163,7 @@
       const fin = await api("POST", `/api/shares/${shareId}/complete`);
       if (!fin.res.ok) throw new Error(fin.data?.error || `Erreur ${fin.res.status}`);
 
-      const url = location.origin + fin.data.url;
+      const url = baseUrl() + fin.data.url;
       document.getElementById("share-url").value = url;
       document.getElementById("share-link").href = fin.data.url;
       document.getElementById("copy-url").addEventListener("click", () => copyText(url));

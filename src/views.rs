@@ -19,6 +19,17 @@ impl Nav {
     pub fn from(u: &User) -> Self {
         Nav { username: Some(u.username.clone()), is_admin: u.is_admin }
     }
+
+    /// Address used to build share links (see `Config::public_url`).
+    pub fn base_url(&self) -> &'static str {
+        BASE_URL.get().map(String::as_str).unwrap_or("")
+    }
+}
+
+static BASE_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub fn set_base_url(url: String) {
+    let _ = BASE_URL.set(url);
 }
 
 pub fn render<T: Template>(t: &T) -> Response {

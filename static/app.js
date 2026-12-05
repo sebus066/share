@@ -1,5 +1,12 @@
 // Small helpers shared by every page (no inline scripts: the CSP forbids them).
 
+// Share links use the server's public address (its real network address or
+// SHARE_BASE_URL), not whatever host this page was opened with.
+function baseUrl() {
+  const meta = document.querySelector('meta[name="share-base-url"]');
+  return (meta && meta.content) || location.origin;
+}
+
 function toast(message) {
   const el = document.createElement("div");
   el.className = "toast";
@@ -19,7 +26,7 @@ async function copyText(text) {
 
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-copy]");
-  if (btn) copyText(location.origin + btn.dataset.copy);
+  if (btn) copyText(baseUrl() + btn.dataset.copy);
 });
 
 document.addEventListener("submit", (e) => {
