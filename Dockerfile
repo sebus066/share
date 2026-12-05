@@ -7,15 +7,18 @@ WORKDIR /src
 # Dependencies first, in their own layer: rebuilding after a code change
 # doesn't recompile them.
 COPY Cargo.toml Cargo.lock ./
+# `cargo clean -p share` forgets the placeholder whatever Cargo's directory
+# layout, and `touch` makes sure the real sources are seen as newer.
 RUN mkdir src && echo "fn main() {}" > src/main.rs \
     && cargo build --release --locked \
-    && rm -rf src target/release/deps/share-* target/release/.fingerprint/share-* target/release/share*
+    && cargo clean --release -p share \
+    && rm -rf src
 
 COPY src src
 COPY migrations migrations
 COPY templates templates
 COPY static static
-RUN cargo build --release --locked
+RUN touch src/main.rs && cargo build --release --locked
 
 # ---- Run ----
 FROM debian:trixie-slim
