@@ -83,7 +83,7 @@
 | **Envoi résistant** | Morceaux de 8 Mo, nouvelles tentatives et reprise automatiques |
 | **Multi-utilisateur** | Le premier compte est administrateur et crée les suivants |
 | **Espace disque surveillé** | Place restante affichée et mise à jour en continu ; un fichier trop gros pour le disque est refusé avant l'envoi |
-| **Ménage automatique** | Partages expirés, épuisés ou abandonnés supprimés du disque |
+| **Ménage automatique** | Partages expirés, épuisés ou abandonnés supprimés du disque, ainsi que tout fichier qui n'appartient plus à aucun partage |
 | **Liens propres** | Adresse réelle de la machine, ou votre domaine via `SHARE_BASE_URL` |
 
 ## Sous le capot

@@ -695,6 +695,62 @@ pub async fn download(
 
 // ---- Background cleanup ----
 
+/// Deletes from disk whatever no longer belongs to a share or a file in the
+/// database: leftovers of a deletion that failed half-way, or of a crash.
+/// Recent entries are left alone, in case a share is being created right now.
+async fn remove_orphans(state: &AppState) -> AppResult<()> {
+    use std::collections::HashSet;
+    let shares: HashSet<String> = sqlx::query_scalar("SELECT id FROM shares").fetch_all(&state.db).await?.into_iter().collect();
+    let files: HashSet<String> = sqlx::query_scalar("SELECT id FROM files").fetch_all(&state.db).await?.into_iter().collect();
+    let recent = |meta: &std::fs::Metadata| {
+        meta.modified().ok().and_then(|m| m.elapsed().ok()).is_none_or(|age| age < Duration::from_secs(3600))
+    };
+
+    let mut dirs = match tokio::fs::read_dir(state.cfg.uploads_dir()).await {
+        Ok(d) => d,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut removed = 0u32;
+    while let Some(entry) = dirs.next_entry().await? {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let meta = entry.metadata().await?;
+        if !shares.contains(&name) {
+            if recent(&meta) {
+                continue;
+            }
+            let res = if meta.is_dir() {
+                tokio::fs::remove_dir_all(entry.path()).await
+            } else {
+                tokio::fs::remove_file(entry.path()).await
+            };
+            match res {
+                Ok(()) => removed += 1,
+                Err(e) => tracing::warn!("suppression de {} impossible : {e}", entry.path().display()),
+            }
+            continue;
+        }
+        if !meta.is_dir() {
+            continue;
+        }
+        let mut inner = tokio::fs::read_dir(entry.path()).await?;
+        while let Some(f) = inner.next_entry().await? {
+            let fname = f.file_name().to_string_lossy().into_owned();
+            if files.contains(&fname) || recent(&f.metadata().await?) {
+                continue;
+            }
+            match tokio::fs::remove_file(f.path()).await {
+                Ok(()) => removed += 1,
+                Err(e) => tracing::warn!("suppression de {} impossible : {e}", f.path().display()),
+            }
+        }
+    }
+    if removed > 0 {
+        tracing::info!("nettoyage : {removed} fichier(s) ou dossier(s) orphelin(s) supprimé(s) du disque");
+    }
+    Ok(())
+}
+
 pub async fn cleanup_loop(state: AppState) {
     let mut tick = tokio::time::interval(Duration::from_secs(600));
     loop {
@@ -722,6 +778,7 @@ pub async fn cleanup(state: &AppState) -> AppResult<()> {
         tracing::info!("nettoyage : suppression de {} partage(s)", ids.len());
     }
     delete_shares(state, &ids).await?;
+    remove_orphans(state).await?;
     state.limiter.prune();
     sqlx::query("DELETE FROM sessions WHERE expires_at <= ?").bind(t).execute(&state.db).await?;
     sqlx::query("DELETE FROM share_access WHERE expires_at <= ?").bind(t).execute(&state.db).await?;
