@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}{{ share.title }}{% endblock %}
+{% block content %}
+<section class="card">
+  <div class="page-head">
+    <div>
+      <h1>{{ share.title }}</h1>
+      <p class="muted small">
+        {{ files.len() }} fichier{% if files.len() > 1 %}s{% endif %} · {{ share.total_size }}
+        {% if let Some(e) = share.expires %} · expire le {{ e }}{% endif %}
+        {% if let Some(n) = share.downloads_left %} · {{ n }} téléchargement{% if *n > 1 %}s{% endif %} restant{% if *n > 1 %}s{% endif %}{% endif %}
+      </p>
+    </div>
+    {% if is_owner %}<button type="button" class="btn btn-ghost" data-copy="/s/{{ share.id }}">Copier le lien</button>{% endif %}
+  </div>
+  {% if let Some(d) = share.description %}<p class="description">{{ d }}</p>{% endif %}
+  <ul class="file-list">
+  {% for f in files %}
+    <li>
+      <span class="file-name">{{ f.name }}</span>
+      <span class="muted small">{{ f.size }}</span>
+      <a class="btn btn-small" href="/s/{{ share.id }}/f/{{ f.id }}">Télécharger</a>
+    </li>
+  {% endfor %}
+  </ul>
+  {% if is_owner %}<p class="muted small">Vos propres téléchargements ne sont pas comptés.</p>{% endif %}
+</section>
+{% endblock %}

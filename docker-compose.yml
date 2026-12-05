@@ -1,0 +1,13 @@
+services:
+  share:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # Set to true once the app is served over HTTPS (behind a reverse proxy).
+      SHARE_SECURE_COOKIES: "false"
+      # Maximum size of one share in MB; leave empty for no limit.
+      SHARE_MAX_SIZE_MB: ""
+    volumes:
+      - ./data:/data

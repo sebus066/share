@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Nouveau partage{% endblock %}
+{% block head %}<script src="/static/upload.js" defer></script>{% endblock %}
+{% block content %}
+<h1>Nouveau partage</h1>
+<form id="upload-form" class="card stack" data-max-size="{{ max_size_bytes }}">
+  <div id="dropzone" class="dropzone" tabindex="0">
+    <input type="file" id="file-input" multiple hidden>
+    <p><strong>Déposez vos fichiers ici</strong> ou <button type="button" class="link" id="pick">parcourez</button></p>
+    {% if let Some(m) = max_size %}<p class="muted small">Taille maximale du partage : {{ m }}</p>{% endif %}
+  </div>
+  <ul id="file-list" class="file-list"></ul>
+
+  <div class="grid">
+    <label>Nom du partage <span class="muted">(facultatif)</span>
+      <input name="name" maxlength="200">
+    </label>
+    <label>Expiration
+      <select name="expires_in">
+        <option value="3600">1 heure</option>
+        <option value="86400">1 jour</option>
+        <option value="604800" selected>7 jours</option>
+        <option value="2592000">30 jours</option>
+        <option value="">Jamais</option>
+      </select>
+    </label>
+    <label>Mot de passe <span class="muted">(facultatif)</span>
+      <input type="password" name="password" maxlength="200" autocomplete="new-password">
+    </label>
+    <label>Téléchargements max. <span class="muted">(facultatif, tous fichiers confondus)</span>
+      <input type="number" name="max_downloads" min="1" step="1">
+    </label>
+  </div>
+  <label>Description <span class="muted">(facultatif)</span>
+    <textarea name="description" rows="3" maxlength="2000"></textarea>
+  </label>
+
+  <div id="progress" class="progress" hidden>
+    <div class="progress-bar"><span id="progress-fill"></span></div>
+    <p id="progress-text" class="muted small"></p>
+  </div>
+  <p id="upload-error" class="alert" hidden></p>
+  <button type="submit" class="btn" id="submit">Envoyer</button>
+</form>
+
+<section id="done" class="card center" hidden>
+  <h2>Partage prêt</h2>
+  <div class="copy-row">
+    <input id="share-url" readonly>
+    <button type="button" class="btn" id="copy-url">Copier</button>
+  </div>
+  <p><a id="share-link" href="#">Ouvrir le partage</a> · <a href="/new">Nouveau partage</a> · <a href="/">Mes partages</a></p>
+</section>
+{% endblock %}

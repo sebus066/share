@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>{% block title %}{% endblock %} · share</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">share</a>
+    {% if let Some(name) = nav.username %}
+    <nav>
+      <a href="/">Mes partages</a>
+      <a href="/new" class="btn btn-small">Nouveau partage</a>
+      {% if nav.is_admin %}<a href="/admin">Admin</a>{% endif %}
+      <form method="post" action="/logout" class="inline">
+        <button type="submit" class="link" title="Connecté en tant que {{ name }}">Déconnexion</button>
+      </form>
+    </nav>
+    {% endif %}
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

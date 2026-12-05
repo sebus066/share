@@ -1,0 +1,138 @@
+//! Page templates (in `templates/`) and the data they show.
+
+use askama::Template;
+use axum::{
+    http::StatusCode,
+    response::{Html, IntoResponse, Response},
+};
+
+use crate::auth::User;
+
+/// Header navigation: who is signed in.
+#[derive(Default)]
+pub struct Nav {
+    pub username: Option<String>,
+    pub is_admin: bool,
+}
+
+impl Nav {
+    pub fn from(u: &User) -> Self {
+        Nav { username: Some(u.username.clone()), is_admin: u.is_admin }
+    }
+}
+
+pub fn render<T: Template>(t: &T) -> Response {
+    render_with_status(StatusCode::OK, t)
+}
+
+pub fn render_with_status<T: Template>(status: StatusCode, t: &T) -> Response {
+    match t.render() {
+        Ok(html) => (status, Html(html)).into_response(),
+        Err(e) => {
+            tracing::error!("rendu du gabarit : {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "Erreur de rendu").into_response()
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "message.html")]
+pub struct MessagePage {
+    pub nav: Nav,
+    pub title: String,
+    pub message: String,
+}
+
+#[derive(Template)]
+#[template(path = "setup.html")]
+pub struct SetupPage {
+    pub nav: Nav,
+    pub error: Option<String>,
+    pub username: String,
+}
+
+#[derive(Template)]
+#[template(path = "login.html")]
+pub struct LoginPage {
+    pub nav: Nav,
+    pub error: Option<String>,
+    pub username: String,
+}
+
+pub struct ShareRow {
+    pub id: String,
+    pub title: String,
+    pub files: i64,
+    pub size: String,
+    pub downloads: String,
+    pub expires: String,
+    pub created: String,
+    pub protected: bool,
+    pub active: bool,
+}
+
+#[derive(Template)]
+#[template(path = "dashboard.html")]
+pub struct DashboardPage {
+    pub nav: Nav,
+    pub shares: Vec<ShareRow>,
+}
+
+#[derive(Template)]
+#[template(path = "new.html")]
+pub struct NewPage {
+    pub nav: Nav,
+    pub max_size: Option<String>,
+    /// 0 when unlimited; read by upload.js.
+    pub max_size_bytes: u64,
+}
+
+pub struct PublicShare {
+    pub id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub expires: Option<String>,
+    pub downloads_left: Option<i64>,
+    pub total_size: String,
+}
+
+pub struct FileRow {
+    pub id: String,
+    pub name: String,
+    pub size: String,
+}
+
+#[derive(Template)]
+#[template(path = "share.html")]
+pub struct PublicPage {
+    pub nav: Nav,
+    pub share: PublicShare,
+    pub files: Vec<FileRow>,
+    pub is_owner: bool,
+}
+
+#[derive(Template)]
+#[template(path = "password.html")]
+pub struct PasswordPage {
+    pub nav: Nav,
+    pub id: String,
+    pub title: String,
+    pub error: Option<String>,
+}
+
+pub struct UserRow {
+    pub id: String,
+    pub username: String,
+    pub is_admin: bool,
+    pub is_me: bool,
+    pub shares: i64,
+    pub created: String,
+}
+
+#[derive(Template)]
+#[template(path = "admin.html")]
+pub struct AdminPage {
+    pub nav: Nav,
+    pub users: Vec<UserRow>,
+    pub error: Option<String>,
+}
