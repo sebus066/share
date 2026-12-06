@@ -16,7 +16,7 @@
 <p align="center">
   <b>Le partage de fichiers, chez vous.</b><br>
   Déposez des fichiers, obtenez un lien, choisissez quand il expire.<br>
-  Pas de cloud, pas de pisteur, pas de base de données à installer : un seul exécutable.
+  Pas de service tiers, pas de pisteur, pas de base de données à installer : un seul exécutable.
 </p>
 
 <p align="center">
@@ -85,6 +85,9 @@
 | **Confidentialité entre utilisateurs** | L'administrateur voit la liste de tous les partages (propriétaire, taille, état) pour faire le ménage, mais jamais leurs liens ni les noms des fichiers : il ne peut ni les ouvrir ni les télécharger |
 | **Espace disque surveillé** | Place restante affichée et mise à jour en continu ; un fichier trop gros pour le disque est refusé avant l'envoi |
 | **Ménage automatique** | Partages expirés, épuisés ou abandonnés supprimés du disque, ainsi que tout fichier qui n'appartient plus à aucun partage |
+| **Cloud personnel** | Dossiers, glisser-déposer, historique des versions, aperçus d'images ; tout est chiffré dans le navigateur ([détails](#cloud-personnel)) |
+| **Partage avec des personnes** | Envoi à d'autres comptes du serveur, sans lien à transmettre |
+| **Quota par utilisateur** | Espace cloud limité, fixé par l'administrateur |
 | **Liens propres** | Adresse réelle de la machine, ou votre domaine via `SHARE_BASE_URL` |
 
 ## Sous le capot
@@ -99,7 +102,7 @@ flowchart LR
 
 | | |
 |---|---|
-| **Langage** | Rust 2024, environ 1 850 lignes |
+| **Langage** | Rust 2024, environ 3 400 lignes |
 | **Web** | Axum 0.8 + Tokio, pages rendues côté serveur avec Askama |
 | **Données** | SQLite via sqlx, migrations intégrées |
 | **Front** | HTML, CSS et un peu de JavaScript maison : aucune bibliothèque, aucun CDN |
@@ -135,6 +138,29 @@ Ce qui est chiffré : le contenu des fichiers, leurs noms et le message au desti
 </details>
 
 > Le chiffrement n'est proposé qu'en **HTTPS** (ou sur `localhost`) : les navigateurs réservent leurs fonctions cryptographiques aux pages sécurisées, et sans HTTPS la page elle-même pourrait être modifiée en chemin. Voir la [section 4](#4-https-avec-nginx).
+
+## Cloud personnel
+
+Un espace de stockage privé sur votre serveur, chiffré dans votre navigateur. Ouvrez-le avec **Cloud** dans la barre de navigation.
+
+- **Créer le cloud** : choisissez une phrase secrète (12 caractères minimum). Une **phrase de récupération** en cinq groupes s'affiche une seule fois : notez-la. Elle permet de rouvrir le cloud si vous oubliez la phrase secrète.
+- **Organiser** : dossiers, affichage en grille ou en liste, glisser-déposer pour déplacer ou importer, menu clic droit (ou « ⋯ » sur téléphone).
+- **Versions** : « Ajouter une version » garde l'ancienne. L'historique permet de télécharger ou de supprimer une version.
+- **Aperçus** : les images (JPEG, PNG, GIF, WebP) ont une miniature et s'ouvrent en grand. Les images de plus de 25 Mo n'ont pas de miniature.
+- **Partager** :
+  - **Lien public** : crée une copie chiffrée avec sa propre clé, et affiche un QR code.
+  - **Personnes précises** : entrez les identifiants des comptes destinataires, séparés par des virgules. Chacun doit avoir ouvert son cloud une fois. Le partage apparaît dans « Partagé avec moi » ; aucun lien à transmettre.
+- **Expiration** : un dossier n'expire pas par défaut ; un fichier expire au bout de 7 jours. Vous pouvez changer ce choix.
+- **Quota** : l'administrateur peut fixer un quota par utilisateur, dans la page Utilisateurs.
+
+Le serveur ne voit que des noms et des contenus chiffrés, ainsi que les tailles et les dates. Il ne connaît ni la phrase secrète, ni la phrase de récupération, ni les clés de déchiffrement.
+
+Points à savoir :
+
+- Si vous perdez la phrase secrète **et** la phrase de récupération, les fichiers ne peuvent plus être lus, même par l'administrateur.
+- Les copies faites pour un partage sont préparées dans le navigateur : gardez l'onglet ouvert pendant la préparation d'un gros dossier.
+- Un compte connecté peut vérifier si un identifiant existe, en demandant la clé publique d'un autre compte.
+- Comme le chiffrement, le cloud n'est proposé qu'en **HTTPS** (ou sur `localhost`).
 
 ## Démarrage rapide
 
@@ -763,7 +789,7 @@ Variables d'environnement, dans `/etc/share/share.env` (installation source) ou 
 | `SHARE_DATA_DIR` | `./data` | Dossier de la base et des fichiers |
 | `SHARE_SECURE_COOKIES` | `false` | `true` derrière HTTPS |
 | `SHARE_TRUST_PROXY` | `false` | `true` derrière un reverse proxy, pour que la limite de tentatives voie l'adresse réelle des visiteurs (via `X-Forwarded-For`) |
-| `SHARE_MAX_SIZE_MB` | *(aucune)* | Taille maximale d'un partage |
+| `SHARE_MAX_SIZE_MB` | *(aucune)* | Taille maximale d'un partage. Ne s'applique pas aux copies faites depuis le cloud (l'espace disque reste vérifié) |
 | `SHARE_MIN_FREE_MB` | `512` | Espace disque toujours laissé libre : un envoi qui l'entamerait est refusé |
 | `RUST_LOG` | `share=info,tower_http=info` | Niveau des journaux |
 
