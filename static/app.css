@@ -684,3 +684,17 @@ tr.row-off td { color: var(--ink-soft); }
 .shared-item { border-top: 1px solid var(--hair); padding: 0.75rem 0; }
 .shared-file { display: flex; justify-content: space-between; gap: 1rem; align-items: center; padding: 0.25rem 0; }
 .shared-file .muted { white-space: nowrap; }
+
+/* ---- Téléphone et écrans tactiles ---- */
+
+/* Sans souris, le survol n'existe pas : le bouton « ⋯ » reste visible et plus facile à toucher. */
+@media (hover: none) {
+  .items.grid .drive-more { opacity: 1; }
+  .drive-more { padding: .35rem .6rem; font-size: 1.4rem; }
+}
+@media (max-width: 560px) {
+  .drive-toolbar { flex-direction: column; align-items: stretch; }
+  .drive-actions { justify-content: flex-start; }
+  .share-options label { min-width: 0; width: 100%; }
+  .drive-menu { max-width: calc(100vw - 1rem); }
+}
