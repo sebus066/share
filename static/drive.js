@@ -10,6 +10,7 @@
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
 
   let key = null; // clé du cloud (ShareKey), en mémoire seulement
+  let myPriv = null; // clé privée de partage (CryptoKey), en mémoire seulement
   let folder = null; // dossier courant : null = racine
   let trail = []; // chemin jusqu'au dossier courant
   let current = null; // fichier dont l'historique est affiché
@@ -113,10 +114,11 @@
       const master = await C.unwrapKey(kek, ALGO, state.wrapped);
       if (!(await master.verify(state.check))) throw new Error("bad key");
       key = master;
-      await enter();
     } catch {
       showError("Phrase incorrecte.");
+      return;
     }
+    await enter().catch((err) => showError(err.message));
   }
 
   let keyState = null;
@@ -145,30 +147,256 @@
     show("cloud");
     folder = null;
     trail = [];
+    await ensureKeypair();
     await load();
+    await loadShared();
   }
 
-  // ---- Navigation et listing ----
+  // ---- Partage avec d'autres comptes : paire de clés, par compte ----
+
+  /** Crée la paire de clés au premier usage ; la clé privée est scellée avec la clé du cloud. */
+  async function ensureKeypair() {
+    const state = await api("/api/drive/keys");
+    if (state.pub_key) {
+      myPriv = await C.importPrivate(await C.openSlot(key, 3, state.priv_wrapped));
+      return;
+    }
+    const pair = await C.generatePair();
+    await api("/api/drive/keypair", {
+      method: "POST",
+      body: { pub_key: pair.pub, priv_wrapped: await C.sealSlot(key, 3, pair.priv) },
+    });
+    myPriv = await C.importPrivate(pair.priv);
+  }
+
+  // ---- Affichage : grille ou liste, comme un gestionnaire de fichiers ----
+
+  const DRAG_TYPE = "application/x-share-item";
+  let view = localStorage.getItem("cloud-view") === "list" ? "list" : "grid";
+  let menuFor = null; // élément dont le menu est ouvert
+
+  function setView(next) {
+    view = next;
+    try { localStorage.setItem("cloud-view", next); } catch { /* stockage désactivé */ }
+    $("items").className = "items " + next;
+    $("view-grid").setAttribute("aria-pressed", String(next === "grid"));
+    $("view-list").setAttribute("aria-pressed", String(next === "list"));
+  }
+
+  // ---- Icônes : dossier orange et document, dessinés en SVG ----
+
+  const NS = "http://www.w3.org/2000/svg";
+  function svgEl(tag, attrs = {}) {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    return el;
+  }
+
+  // Dégradés partagés par toutes les icônes de dossier.
+  function ensureIconDefs() {
+    const sprite = svgEl("svg", { class: "icon-defs", "aria-hidden": "true" });
+    const defs = svgEl("defs");
+    const grad = (id, from, to) => {
+      const g = svgEl("linearGradient", { id, x1: 0, y1: 0, x2: 0, y2: 1 });
+      g.append(svgEl("stop", { offset: 0, "stop-color": from }), svgEl("stop", { offset: 1, "stop-color": to }));
+      return g;
+    };
+    defs.append(
+      grad("grad-folder-back", "#ff8f52", "#e8590c"),
+      grad("grad-folder-front", "#ffb287", "#f07632"),
+    );
+    sprite.append(defs);
+    document.body.prepend(sprite);
+  }
+
+  function makeIcon(item) {
+    if (item.kind === "folder") {
+      const svg = svgEl("svg", { viewBox: "0 0 120 96", class: "icon-art" });
+      svg.append(
+        svgEl("path", {
+          d: "M6 14Q6 8 12 8H42L52 18H108Q114 18 114 24V84Q114 90 108 90H12Q6 90 6 84Z",
+          fill: "url(#grad-folder-back)", stroke: "#1d1b16", "stroke-width": 2.2, "stroke-linejoin": "round",
+        }),
+        svgEl("rect", { x: 6, y: 28, width: 108, height: 62, rx: 8, fill: "url(#grad-folder-front)", stroke: "#1d1b16", "stroke-width": 2.2 }),
+      );
+      return svg;
+    }
+    const svg = svgEl("svg", { viewBox: "0 0 96 112", class: "icon-art" });
+    svg.append(
+      svgEl("path", {
+        d: "M10 4H62L86 28V104Q86 108 82 108H10Q6 108 6 104V8Q6 4 10 4Z",
+        fill: "#fffdf8", stroke: "#1d1b16", "stroke-width": 2,
+      }),
+      svgEl("path", { d: "M62 4V24Q62 28 66 28H86", fill: "#f4f0e6", stroke: "#1d1b16", "stroke-width": 2 }),
+    );
+    const m = /\.([^.]{1,5})$/.exec(item.name);
+    if (m && m.index > 0) {
+      const ext = m[1].toUpperCase();
+      const t = svgEl("text", {
+        x: 48, y: 86, "text-anchor": "middle", "font-family": "ui-sans-serif, system-ui, sans-serif",
+        "font-size": ext.length > 3 ? 13 : 17, "font-weight": 700, fill: "#1d1b16",
+      });
+      t.textContent = ext;
+      svg.append(t);
+    }
+    return svg;
+  }
+
+  function closeMenu() {
+    $("drive-menu").hidden = true;
+    menuFor = null;
+  }
+
+  // Menu d'un élément : ouvert par le bouton « ⋯ » (près du bouton) ou par le
+  // clic droit (à la souris).
+  function openMenu(item, anchor, point = null) {
+    const menu = $("drive-menu");
+    if (!menu.hidden && menuFor === item && !point) return closeMenu();
+    menu.replaceChildren();
+    const entries = item.kind === "folder"
+      ? [
+          ["Ouvrir", () => openFolder({ id: item.id, name: item.name }, [...trail, { id: item.id, name: item.name }])],
+          ["Partager…", () => openShare(item)],
+          ["Renommer", () => rename("folder", item.id, item.name)],
+          ["Déplacer…", () => moveItem("folder", item.id, item.name)],
+          ["Supprimer", () => removeFolder(item.id, item.name), true],
+        ]
+      : [
+          ["Historique", () => showHistory(item.id, item.name)],
+          ["Ajouter une version", () => { current = { id: item.id, name: item.name }; $("version-input").click(); }],
+          ["Partager…", () => openShare(item)],
+          ["Renommer", () => rename("file", item.id, item.name)],
+          ["Déplacer…", () => moveItem("file", item.id, item.name)],
+          ["Supprimer", () => removeFile(item.id, item.name), true],
+        ];
+    for (const [label, action, danger] of entries) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "menuitem");
+      b.className = "drive-menu-item" + (danger ? " danger" : "");
+      b.textContent = label;
+      b.addEventListener("click", () => {
+        closeMenu();
+        Promise.resolve().then(action).catch((err) => showError(err.message));
+      });
+      menu.append(b);
+    }
+    if (point) {
+      menu.style.top = `${point.y + window.scrollY}px`;
+      menu.style.left = `${Math.max(8, point.x + window.scrollX - 8)}px`;
+    } else {
+      const r = anchor.getBoundingClientRect();
+      menu.style.top = `${r.bottom + window.scrollY + 4}px`;
+      menu.style.left = `${Math.max(8, r.right + window.scrollX - 180)}px`;
+    }
+    menu.hidden = false;
+    menuFor = item;
+  }
+
+  document.addEventListener("click", (e) => {
+    if (!$("drive-menu").contains(e.target) && !(e.target.dataset && e.target.dataset.more !== undefined)) closeMenu();
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
+  window.addEventListener("scroll", closeMenu, { passive: true });
+
+  // Un élément déposé sur un dossier (ou sur la racine via le fil d'Ariane) :
+  // soit des fichiers du bureau (envoi), soit un élément du cloud (déplacement).
+  function bindDropTarget(el, target) {
+    const accepts = (e) => {
+      const types = [...e.dataTransfer.types];
+      if (types.includes("Files")) return "upload";
+      if (types.includes(DRAG_TYPE)) return "move";
+      return null;
+    };
+    el.addEventListener("dragover", (e) => {
+      const what = accepts(e);
+      if (!what) return;
+      if (what === "move" && dragged && target && target.id === dragged.id) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = what === "move" ? "move" : "copy";
+      el.classList.add("drop-target");
+    });
+    el.addEventListener("dragleave", (e) => {
+      if (!el.contains(e.relatedTarget)) el.classList.remove("drop-target");
+    });
+    el.addEventListener("drop", async (e) => {
+      const what = accepts(e);
+      if (!what) return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.classList.remove("drop-target");
+      try {
+        if (what === "upload") {
+          await uploadFiles([...e.dataTransfer.files], target, null);
+        } else {
+          const { kind, id, name } = dragged;
+          if (target && target.id === id) return;
+          const body = kind === "folder" ? { parent: target ? target.id : null } : { folder: target ? target.id : null };
+          await api(`/api/drive/${kind === "folder" ? "folders" : "files"}/${id}/update`, { method: "POST", body });
+          await load();
+        }
+      } catch (err) {
+        await load();
+        showError(err.message);
+      }
+    });
+  }
+
+  let dragged = null; // élément du cloud en cours de glissement
+
+  // Zone de dépôt : tout le dossier courant reçoit les fichiers du bureau.
+  function bindDropZone() {
+    const zone = $("drop-zone");
+    let depth = 0;
+    const hasFiles = (e) => [...e.dataTransfer.types].includes("Files");
+    zone.addEventListener("dragenter", (e) => {
+      if (!hasFiles(e)) return;
+      depth++;
+      $("drop-hint").hidden = false;
+    });
+    zone.addEventListener("dragleave", () => {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) $("drop-hint").hidden = true;
+    });
+    zone.addEventListener("dragover", (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    });
+    zone.addEventListener("drop", async (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      $("drop-hint").hidden = true;
+      await uploadFiles([...e.dataTransfer.files], folder, null);
+    });
+    // Un fichier lâché à côté de la zone ne doit pas ouvrir la page du fichier.
+    for (const type of ["dragover", "drop"]) {
+      window.addEventListener(type, (e) => {
+        if (hasFiles(e) && !zone.contains(e.target)) e.preventDefault();
+      });
+    }
+  }
 
   function renderCrumbs() {
     const nav = $("crumbs");
     nav.replaceChildren();
-    const root = document.createElement("button");
-    root.type = "button";
-    root.className = "link";
-    root.textContent = "Cloud";
-    root.addEventListener("click", () => openFolder(null, []));
-    nav.append(root);
-    for (let i = 0; i < trail.length; i++) {
-      const sep = document.createElement("span");
-      sep.textContent = " / ";
+    const crumb = (label, target, path) => {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "link";
-      b.textContent = trail[i].name;
+      b.className = "link crumb";
+      b.textContent = label;
+      b.addEventListener("click", () => openFolder(target, path));
+      bindDropTarget(b, target);
+      return b;
+    };
+    nav.append(crumb("Cloud", null, []));
+    for (let i = 0; i < trail.length; i++) {
+      const sep = document.createElement("span");
+      sep.className = "crumb-sep";
+      sep.textContent = "›";
       const path = trail.slice(0, i + 1);
-      b.addEventListener("click", () => openFolder(path.at(-1), path));
-      nav.append(sep, b);
+      nav.append(sep, crumb(trail[i].name, path.at(-1), path));
     }
   }
 
@@ -180,68 +408,102 @@
     await load();
   }
 
+  // ---- Listing ----
+
   async function load() {
     showError("");
+    closeMenu();
     const data = await api("/api/drive/list" + (folder ? `?folder=${folder.id}` : ""));
     renderCrumbs();
     const quota = data.quota == null ? "illimité" : fmt(data.quota);
     $("drive-quota").textContent = `Espace utilisé : ${fmt(data.used)} sur ${quota}.`;
-    const body = $("items");
-    body.replaceChildren();
 
+    const items = [];
     for (const f of data.folders) {
-      const name = await decName(f);
-      const tr = row(`📁 ${name}`, "", "", date(f.created_at));
-      const open_ = button("Ouvrir", () => openFolder({ id: f.id, name }, [...trail, { id: f.id, name }]));
-      const ren = button("Renommer", () => rename("folder", f.id, name));
-      const del = button("Supprimer", () => removeFolder(f.id, name), true);
-      const mv = button("Déplacer", () => moveItem("folder", f.id, name));
-      tr.lastChild.append(open_, ren, mv, del);
-      body.append(tr);
+      items.push({ kind: "folder", id: f.id, name: await decName(f), created_at: f.created_at, size: null, versions: null, raw: f });
     }
     for (const f of data.files) {
-      const name = await decName(f);
-      const size = f.size == null ? "—" : fmt(C.plainSize(f.size));
-      const tr = row(name, size, String(f.versions), date(f.created_at));
-      const hist = button("Historique", () => showHistory(f.id, name));
-      const ren = button("Renommer", () => rename("file", f.id, name));
-      const del = button("Supprimer", () => removeFile(f.id, name), true);
-      const mv = button("Déplacer", () => moveItem("file", f.id, name));
-      tr.lastChild.append(hist, ren, mv, del);
-      body.append(tr);
+      items.push({
+        kind: "file",
+        id: f.id,
+        name: await decName(f),
+        created_at: f.created_at,
+        size: f.size == null ? null : C.plainSize(f.size),
+        versions: f.versions,
+        raw: f,
+      });
     }
-    if (!data.folders.length && !data.files.length) {
-      const tr = row("Ce dossier est vide.", "", "", "");
-      body.append(tr);
-    }
+    // Dossiers d'abord, puis par nom.
+    items.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name, "fr") : a.kind === "folder" ? -1 : 1));
+
+    const box = $("items");
+    box.replaceChildren();
+    for (const it of items) box.append(card(it));
+    $("drop-empty").hidden = items.length > 0;
+    setView(view);
   }
 
-  function row(...cells) {
-    const tr = document.createElement("tr");
-    for (const text of cells.slice(0, 4)) {
-      const td = document.createElement("td");
-      td.textContent = text;
-      tr.append(td);
-    }
-    const actions = document.createElement("td");
-    actions.className = "actions";
-    tr.append(actions);
-    return tr;
-  }
+  function card(item) {
+    const el = document.createElement("div");
+    el.className = "drive-item " + item.kind;
+    el.setAttribute("role", "listitem");
+    el.tabIndex = 0;
+    el.draggable = true;
+    el.title = item.name;
 
-  function button(label, onClick, danger = false) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "btn btn-small" + (danger ? " btn-danger" : "");
-    b.textContent = label;
-    b.addEventListener("click", async () => {
-      try {
-        await onClick();
-      } catch (err) {
-        showError(err.message);
-      }
+    const icon = document.createElement("span");
+    icon.className = "drive-icon";
+    icon.append(makeIcon(item));
+    icon.setAttribute("aria-hidden", "true");
+
+    const name = document.createElement("span");
+    name.className = "drive-name";
+    name.textContent = item.name;
+
+    const meta = document.createElement("span");
+    meta.className = "drive-meta";
+    const parts = [];
+    if (item.kind === "file") parts.push(item.size == null ? "—" : fmt(item.size));
+    parts.push(date(item.created_at));
+    meta.textContent = parts.join(" · ");
+
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "drive-more";
+    more.dataset.more = "";
+    more.textContent = "⋯";
+    more.setAttribute("aria-label", `Actions pour ${item.name}`);
+    more.addEventListener("click", (e) => { e.stopPropagation(); openMenu(item, more); });
+
+    el.append(icon, name, meta, more);
+
+    const open = () => {
+      if (item.kind === "folder") openFolder({ id: item.id, name: item.name }, [...trail, { id: item.id, name: item.name }]);
+      else showHistory(item.id, item.name).catch((err) => showError(err.message));
+    };
+    el.addEventListener("dblclick", open);
+    el.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      openMenu(item, el, { x: e.clientX, y: e.clientY });
     });
-    return b;
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") open();
+      if (e.key === " ") { e.preventDefault(); openMenu(item, el); }
+    });
+
+    el.addEventListener("dragstart", (e) => {
+      dragged = item;
+      e.dataTransfer.effectAllowed = "copyMove";
+      e.dataTransfer.setData(DRAG_TYPE, item.id);
+      el.classList.add("dragging");
+    });
+    el.addEventListener("dragend", () => {
+      dragged = null;
+      el.classList.remove("dragging");
+      document.querySelectorAll(".drop-target").forEach((n) => n.classList.remove("drop-target"));
+    });
+    if (item.kind === "folder") bindDropTarget(el, { id: item.id, name: item.name });
+    return el;
   }
 
   // ---- Dossiers et fichiers ----
@@ -262,7 +524,7 @@
     await load();
   }
 
-  // Choix du dossier de destination : arbre des dossiers, noms déchiffrés.
+  // Choix du dossier de destination (menu « Déplacer… »).
   // Un dossier ne peut pas aller dans lui-même ni dans ses sous-dossiers.
   async function moveItem(kind, id, name) {
     const folders = await api("/api/drive/folders/tree");
@@ -333,9 +595,263 @@
     await load();
   }
 
+  // ---- Partage par lien : copie chiffrée avec sa propre clé ----
+  // Le lien contient la clé du partage (après le #), jamais le compte.
+  // Les fichiers sont déchiffrés ici avec la clé du cloud, puis rechiffrés
+  // avec la clé du partage et envoyés comme un partage ordinaire.
+
+  let shareTarget = null;
+
+  // Tous les fichiers d'un élément, avec leur chemin relatif dans le partage.
+  async function collectFiles(item, prefix) {
+    if (item.kind === "file") {
+      if (!item.raw || !item.raw.version) return [];
+      return [{ path: prefix + item.name, vid: item.raw.version, size: item.raw.size, enc_index: item.raw.enc_index }];
+    }
+    const base = prefix + item.name + "/";
+    const data = await api(`/api/drive/list?folder=${item.id}`);
+    const out = [];
+    for (const f of data.files) {
+      out.push(...(await collectFiles({ kind: "file", id: f.id, name: await decName(f), raw: f }, base)));
+    }
+    for (const d of data.folders) {
+      out.push(...(await collectFiles({ kind: "folder", id: d.id, name: await decName(d) }, base)));
+    }
+    return out;
+  }
+
+  async function copyToShare(entries, options) {
+    const S = C.ShareKey.random(ALGO);
+    const restricted = !!options.recipients;
+    const { id } = await api("/api/shares", {
+      method: "POST",
+      body: {
+        expires_in: options.expires_in,
+        max_downloads: options.max_downloads,
+        restricted,
+        from_drive: true,
+        encryption: { algo: ALGO, key_mode: "link", check: await S.makeCheck() },
+      },
+    });
+    for (let index = 0; index < entries.length; index++) {
+      const e = entries[index];
+      const label = e.path.split("/").pop();
+      const plainSize = C.plainSize(e.size);
+      const encSize = C.encryptedSize(plainSize);
+      const fileRes = await api(`/api/shares/${id}/files`, {
+        method: "POST",
+        body: { name: await S.encryptName(e.path, index), size: encSize, index },
+      });
+      // Lecture du fichier du cloud, puis écriture dans le partage morceau par morceau.
+      const res = await api(`/api/drive/versions/${e.vid}`, { raw: true });
+      if (!res.ok) throw new Error(`Lecture impossible de « ${label} » (erreur ${res.status}).`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const n = C.chunkCount(plainSize);
+      let offset = 0;
+      for (let i = 0; i < n; i++) {
+        const slice = bytes.subarray(i * CT, Math.min(bytes.length, (i + 1) * CT));
+        const plain = await key.decryptChunk(e.enc_index, i, i === n - 1, slice);
+        const ct = await S.encryptChunk(index, i, i === n - 1, plain);
+        const put = await api(`/api/shares/${id}/files/${fileRes.id}?offset=${offset}`, {
+          method: "PUT",
+          body: new Blob([ct]),
+          raw: true,
+        });
+        if (!put.ok) throw new Error(`Envoi du partage interrompu (erreur ${put.status}).`);
+        offset += ct.length;
+      }
+      $("share-progress").textContent = `Préparation : ${index + 1} / ${entries.length}`;
+    }
+    await api(`/api/shares/${id}/complete`, { method: "POST" });
+    if (restricted) {
+      // La clé du partage est enveloppée pour chaque destinataire (ECDH) : le serveur ne la voit jamais.
+      const wrapped = await Promise.all(
+        options.recipients.map(async (r) => ({
+          username: r.username,
+          wrapped_key: await C.sealForPeer(myPriv, r.pub, S.raw),
+        })),
+      );
+      await api(`/api/drive/shares/${id}/recipients`, { method: "POST", body: { recipients: wrapped } });
+      return null;
+    }
+    return `${location.origin}/s/${id}#k=${S.linkSecret()}`;
+  }
+
+  /** Résout les identifiants saisis en clés publiques ; échoue si un compte n'a pas de cloud. */
+  async function resolveRecipients(text) {
+    const names = [...new Set(text.split(",").map((n) => n.trim()).filter(Boolean))];
+    if (!names.length) throw new Error("Indiquez au moins un destinataire.");
+    if (names.length > 50) throw new Error("Maximum 50 destinataires par partage.");
+    const out = [];
+    for (const name of names) {
+      let info;
+      try {
+        info = await api(`/api/drive/users/${encodeURIComponent(name)}/pubkey`);
+      } catch {
+        throw new Error(`« ${name} » est introuvable ou n'a pas encore ouvert son cloud.`);
+      }
+      out.push({ username: info.username, pub: await C.importPublic(info.pub_key) });
+    }
+    return out;
+  }
+
+  function shareMode() {
+    return document.querySelector('input[name="share-mode"]:checked').value;
+  }
+
+  function setShareMode(mode) {
+    document.querySelector(`input[name="share-mode"][value="${mode}"]`).checked = true;
+    const people = mode === "people";
+    $("share-people").hidden = !people;
+    $("share-link-note").hidden = people;
+    $("share-go").textContent = people ? "Partager avec ces personnes" : "Créer le lien";
+  }
+
+  document.querySelectorAll('input[name="share-mode"]').forEach((r) => {
+    r.addEventListener("change", () => setShareMode(shareMode()));
+  });
+
+  function openShare(item) {
+    shareTarget = item;
+    $("share-title").textContent = `Partager « ${item.name} »`;
+    // Un dossier se partage sans limite de temps par défaut ; un fichier expire au bout de 7 jours.
+    $("share-expires").value = item.kind === "folder" ? "0" : "7";
+    $("share-form").hidden = false;
+    $("share-result").hidden = true;
+    $("share-people-done").hidden = true;
+    $("share-people-input").value = "";
+    setShareMode("link");
+    $("share-progress").textContent = "";
+    $("share-go").disabled = false;
+    $("share").hidden = false;
+    $("share").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function renderQr(text) {
+    const qr = qrcode(0, "M");
+    qr.addData(text);
+    qr.make();
+    // Sortie de la bibliothèque (SVG), sans donnée utilisateur.
+    $("share-qr").innerHTML = qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true });
+  }
+
+  async function onShareCreate() {
+    showError("");
+    $("share-go").disabled = true;
+    $("share-progress").textContent = "Préparation du partage…";
+    try {
+      const recipients = shareMode() === "people" ? await resolveRecipients($("share-people-input").value) : null;
+      const entries = await collectFiles(shareTarget, "");
+      if (!entries.length) throw new Error("Rien à partager : cet élément ne contient aucun fichier.");
+      const days = Number($("share-expires").value);
+      const max = Number($("share-max").value);
+      const link = await copyToShare(entries, {
+        expires_in: days ? days * 86400 : null,
+        max_downloads: max > 0 ? max : null,
+        recipients,
+      });
+      $("share-form").hidden = true;
+      if (link === null) {
+        $("share-people-done").textContent =
+          `Partagé avec ${recipients.map((r) => r.username).join(", ")}. Ils le trouvent dans « Partagé avec moi ».`;
+        $("share-people-done").hidden = false;
+      } else {
+        $("share-link").value = link;
+        renderQr(link);
+        $("share-result").hidden = false;
+      }
+      $("share-progress").textContent = "";
+    } catch (err) {
+      showError(err.message);
+      $("share-progress").textContent = "";
+      $("share-go").disabled = false;
+    }
+  }
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText($("share-link").value);
+      $("share-copied").hidden = false;
+    } catch {
+      $("share-link").select();
+    }
+  }
+
+  // ---- Partagé avec moi : déchiffrement avec la clé reçue ----
+
+  async function sharedKey(sh) {
+    const raw = await C.openFromPeer(myPriv, await C.importPublic(sh.sender_pub), sh.wrapped_key);
+    const S = new C.ShareKey(sh.algo, raw);
+    if (!(await S.verify(sh.check))) throw new Error("Clé de partage invalide.");
+    return S;
+  }
+
+  async function downloadShared(sh, S, f, name) {
+    const res = await api(`/s/${sh.share_id}/f/${f.id}`, { raw: true });
+    if (!res.ok) throw new Error(`Téléchargement impossible (erreur ${res.status}).`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const n = C.chunkCount(C.plainSize(f.size));
+    const parts = [];
+    for (let i = 0; i < n; i++) {
+      const slice = bytes.subarray(i * CT, Math.min(bytes.length, (i + 1) * CT));
+      parts.push(await S.decryptChunk(f.index, i, i === n - 1, slice));
+    }
+    const url = URL.createObjectURL(new Blob(parts));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  async function loadShared() {
+    const list = $("shared-list");
+    list.replaceChildren();
+    let shares;
+    try {
+      shares = await api("/api/drive/shared");
+    } catch (err) {
+      showError(err.message);
+      return;
+    }
+    $("shared-empty").hidden = shares.length > 0;
+    for (const sh of shares) {
+      const block = document.createElement("div");
+      block.className = "shared-item";
+      const title = document.createElement("p");
+      title.className = "muted small";
+      title.textContent = `Partagé par ${sh.sender} le ${date(sh.created_at)}`;
+      block.append(title);
+      try {
+        const S = await sharedKey(sh);
+        for (const f of sh.files) {
+          const name = await S.decryptName(f.name, f.index);
+          const row = document.createElement("div");
+          row.className = "shared-file";
+          const label = document.createElement("span");
+          label.textContent = name;
+          const size = document.createElement("span");
+          size.className = "muted small";
+          size.textContent = fmt(C.plainSize(f.size));
+          const btn = button("Télécharger", () => downloadShared(sh, S, f, name.split("/").pop()).catch((err) => showError(err.message)));
+          row.append(label, size, btn);
+          block.append(row);
+        }
+      } catch (err) {
+        const p = document.createElement("p");
+        p.className = "muted small";
+        p.textContent = err.message;
+        block.append(p);
+      }
+      list.append(block);
+    }
+  }
+
   // ---- Envoi (nouveau fichier ou nouvelle version) ----
 
-  async function sendFile(file, fileId) {
+  async function sendFile(file, fileId, target) {
     const size = file.size;
     const encSize = C.encryptedSize(size);
     const enc_index = await newIndex();
@@ -349,7 +865,7 @@
       const named = await encName(file.name);
       ({ version_id: versionId } = await api("/api/drive/files", {
         method: "POST",
-        body: { folder: folder ? folder.id : null, ...named, enc_index, size: encSize },
+        body: { folder: target ? target.id : null, ...named, enc_index, size: encSize },
       }));
     }
     const n = C.chunkCount(size);
@@ -375,13 +891,13 @@
     $("drive-progress").hidden = true;
   }
 
-  async function onFiles(input, fileId) {
-    const files = [...input.files];
-    input.value = "";
+  // Envoie une liste de fichiers dans `target` (null = racine), ou comme
+  // nouvelle version de `fileId`.
+  async function uploadFiles(files, target, fileId) {
     let failure = null;
     for (const f of files) {
       try {
-        await sendFile(f, fileId);
+        await sendFile(f, fileId, target);
       } catch (err) {
         failure = err;
         break;
@@ -391,6 +907,35 @@
     await load();
     if (failure) showError(failure.message);
     if (fileId && current) await showHistory(current.id, current.name);
+  }
+
+  // Ligne de tableau de l'historique.
+  function row(...cells) {
+    const tr = document.createElement("tr");
+    for (const text of cells.slice(0, 3)) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      tr.append(td);
+    }
+    const actions = document.createElement("td");
+    actions.className = "actions";
+    tr.append(actions);
+    return tr;
+  }
+
+  function button(label, onClick, danger = false) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn btn-small" + (danger ? " btn-danger" : "");
+    b.textContent = label;
+    b.addEventListener("click", async () => {
+      try {
+        await onClick();
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+    return b;
   }
 
   // ---- Historique ----
@@ -452,6 +997,7 @@
         "Le cloud doit être ouvert en HTTPS (ou sur localhost) pour pouvoir chiffrer vos fichiers.";
       return;
     }
+    ensureIconDefs();
     keyState = await api("/api/drive/keys");
     if (!keyState.configured) {
       show("gate-setup");
@@ -470,8 +1016,23 @@
   $("btn-folder").addEventListener("click", () => newFolder().catch((err) => showError(err.message)));
   $("move-cancel").addEventListener("click", () => ($("move").hidden = true));
   $("pass-form").addEventListener("submit", (e) => changePassphrase(e).catch((err) => showError(err.message)));
-  $("file-input").addEventListener("change", (e) => onFiles(e.target));
-  $("version-input").addEventListener("change", (e) => current && onFiles(e.target, current.id));
+  $("file-input").addEventListener("change", async (e) => {
+    const files = [...e.target.files];
+    e.target.value = "";
+    await uploadFiles(files, folder, null);
+  });
+  $("version-input").addEventListener("change", async (e) => {
+    const files = [...e.target.files];
+    e.target.value = "";
+    if (current) await uploadFiles(files, null, current.id);
+  });
+  $("share-go").addEventListener("click", () => onShareCreate());
+  $("share-copy").addEventListener("click", () => copyLink());
+  $("share-close").addEventListener("click", () => ($("share").hidden = true));
+  $("share-again").addEventListener("click", () => openShare(shareTarget));
+  $("view-grid").addEventListener("click", () => setView("grid"));
+  $("view-list").addEventListener("click", () => setView("list"));
+  bindDropZone();
 
   start().catch((err) => showError(err.message || "Impossible de charger le cloud."));
 })();

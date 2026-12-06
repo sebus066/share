@@ -54,23 +54,36 @@
   </details>
 </section>
 
-<section id="cloud" hidden>
-  <div class="drive-bar">
-    <nav id="crumbs" class="crumbs"></nav>
+<section id="cloud" class="drive" hidden>
+  <div class="drive-toolbar">
+    <nav id="crumbs" class="crumbs" aria-label="Emplacement"></nav>
     <div class="drive-actions">
-      <button type="button" class="btn btn-small" id="btn-folder">Nouveau dossier</button>
-      <label class="btn btn-small" for="file-input">Envoyer un fichier</label>
+      <div class="view-toggle" role="group" aria-label="Affichage">
+        <button type="button" class="btn btn-small" id="view-grid" aria-pressed="true">Grille</button>
+        <button type="button" class="btn btn-small" id="view-list" aria-pressed="false">Liste</button>
+      </div>
+      <button type="button" class="btn btn-small" id="btn-folder">+ Nouveau dossier</button>
+      <label class="btn btn-small" for="file-input">Importer</label>
       <input type="file" id="file-input" multiple hidden>
     </div>
   </div>
   <p id="drive-quota" class="muted small"></p>
   <p id="drive-progress" class="muted small" hidden></p>
-  <div class="table-wrap card flush">
-    <table>
-      <thead><tr><th>Nom</th><th>Taille</th><th>Versions</th><th>Modifié le</th><th></th></tr></thead>
-      <tbody id="items"></tbody>
-    </table>
+
+  <div id="drop-zone" class="drop-zone">
+    <div id="items" class="items grid" role="list"></div>
+    <p id="drop-empty" class="drop-empty muted" hidden>Glissez des fichiers ici, ou utilisez « Importer ».</p>
+    <div id="drop-hint" class="drop-hint" hidden>Déposez pour envoyer dans ce dossier</div>
   </div>
+
+  <section id="shared" class="shared" aria-labelledby="shared-title">
+    <h2 id="shared-title">Partagé avec moi</h2>
+    <p id="shared-empty" class="muted small" hidden>Rien n'a été partagé avec vous pour le moment.</p>
+    <div id="shared-list"></div>
+  </section>
+
+  <div id="drive-menu" class="drive-menu" role="menu" hidden></div>
+
   <section id="move" class="card" hidden>
     <h2 id="move-title"></h2>
     <p><select id="move-target"></select></p>
@@ -79,6 +92,55 @@
       <button type="button" class="btn btn-small" id="move-cancel">Annuler</button>
     </p>
   </section>
+
+  <section id="share" class="card" hidden>
+    <div class="share-head">
+      <h2 id="share-title"></h2>
+      <button type="button" class="btn btn-small" id="share-close">Fermer</button>
+    </div>
+    <div id="share-form">
+      <fieldset class="share-mode">
+        <legend class="muted small">Destinataire</legend>
+        <label><input type="radio" name="share-mode" value="link" checked> Lien public (QR code)</label>
+        <label><input type="radio" name="share-mode" value="people"> Personnes précises</label>
+      </fieldset>
+      <div id="share-people" class="share-people" hidden>
+        <label>Identifiants des destinataires, séparés par des virgules
+          <input type="text" id="share-people-input" placeholder="alice, bob" autocomplete="off">
+        </label>
+        <p class="muted small">Chacun doit avoir un compte et avoir ouvert son cloud. Seuls ces comptes verront le partage, dans « Partagé avec moi ».</p>
+      </div>
+      <p id="share-link-note" class="muted small">Le destinataire n'a pas besoin de compte. Le lien contient la clé de déchiffrement : ne le donnez qu'à qui vous voulez.</p>
+      <div class="share-options">
+        <label>Expire
+          <select id="share-expires">
+            <option value="1">dans 1 jour</option>
+            <option value="7" selected>dans 7 jours</option>
+            <option value="30">dans 30 jours</option>
+            <option value="0">jamais</option>
+          </select>
+        </label>
+        <label>Téléchargements maximum
+          <input type="number" id="share-max" min="0" step="1" value="0" placeholder="illimité">
+        </label>
+      </div>
+      <p><button type="button" class="btn" id="share-go">Créer le lien</button>
+        <span id="share-progress" class="muted small"></span></p>
+    </div>
+    <div id="share-result" hidden>
+      <label>Lien à partager
+        <input type="text" id="share-link" readonly>
+      </label>
+      <p class="drive-actions">
+        <button type="button" class="btn btn-small" id="share-copy">Copier le lien</button>
+        <button type="button" class="btn btn-small" id="share-again">Nouveau lien</button>
+        <span id="share-copied" class="muted small" hidden>Lien copié.</span>
+      </p>
+      <div id="share-qr" class="share-qr" aria-label="QR code du lien"></div>
+    </div>
+    <p id="share-people-done" class="share-people-done" hidden></p>
+  </section>
+
   <section id="history" class="card" hidden>
     <h2 id="history-title"></h2>
     <div class="drive-actions">
@@ -90,7 +152,7 @@
       <tbody id="versions"></tbody>
     </table>
   </section>
-</section>
+
   <details class="card">
     <summary>Changer la phrase secrète</summary>
     <p class="muted small">Vos fichiers ne sont pas réencodés : seule la clé est réenveloppée. La phrase de récupération reste valable.</p>
@@ -107,5 +169,6 @@
   </details>
 </section>
 <script src="/static/crypto.js"></script>
+<script src="/static/qrcode.js"></script>
 <script src="/static/drive.js"></script>
 {% endblock %}

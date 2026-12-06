@@ -454,9 +454,66 @@ const ShareCrypto = (() => {
     const raw = await wrapper.open(nonce(SHARE_INDEX, 2), KIND.check, unb64u(wrapped));
     return new ShareKey(algo, raw);
   }
+  /** Seals bytes with a key of the personal cloud, in a numbered slot (3 = private key). */
+  async function sealSlot(wrapper, slot, bytes) {
+    return b64u(await wrapper.seal(nonce(SHARE_INDEX, slot), KIND.check, bytes));
+  }
+  async function openSlot(wrapper, slot, encoded) {
+    return wrapper.open(nonce(SHARE_INDEX, slot), KIND.check, unb64u(encoded));
+  }
+
+  // ---------- Sharing with another account (ECDH P-256) ----------
+
+  const ECDH = { name: "ECDH", namedCurve: "P-256" };
+
+  /** A new key pair: the public half as base64url, the private half as PKCS#8 bytes. */
+  async function generatePair() {
+    const pair = await crypto.subtle.generateKey(ECDH, true, ["deriveBits"]);
+    const pub = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+    const priv = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+    return { pub: b64u(pub), priv };
+  }
+  const importPrivate = (pkcs8) => crypto.subtle.importKey("pkcs8", pkcs8, ECDH, false, ["deriveBits"]);
+  const importPublic = (encoded) => crypto.subtle.importKey("raw", unb64u(encoded), ECDH, false, []);
+
+  /** AES key shared by two accounts: the same key results from either side. */
+  async function peerAes(myPriv, peerPub) {
+    const secret = await crypto.subtle.deriveBits({ name: "ECDH", public: peerPub }, myPriv, 256);
+    const base = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: enc.encode("share-wrap-v1") },
+      base,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"],
+    );
+  }
+
+  /** Seals bytes for one peer: random 12-byte IV, then the ciphertext. */
+  async function sealForPeer(myPriv, peerPub, bytes) {
+    const key = await peerAes(myPriv, peerPub);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes));
+    const out = new Uint8Array(iv.length + ct.length);
+    out.set(iv, 0);
+    out.set(ct, iv.length);
+    return b64u(out);
+  }
+  async function openFromPeer(myPriv, peerPub, encoded) {
+    const data = unb64u(encoded);
+    const key = await peerAes(myPriv, peerPub);
+    try {
+      return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: data.subarray(0, 12) }, key, data.subarray(12)));
+    } catch {
+      throw new Error("Déchiffrement impossible : partage invalide.");
+    }
+  }
+
   return {
     CHUNK, TAG, ALGOS, ShareKey, available, chunkCount, encryptedSize, plainSize,
-    randomSalt, generatePassphrase, b64u, unb64u, wrapKey, unwrapKey, _chacha: chacha, _Poly1305: Poly1305,
+    randomSalt, generatePassphrase, b64u, unb64u, wrapKey, unwrapKey,
+    sealSlot, openSlot, generatePair, importPrivate, importPublic, sealForPeer, openFromPeer,
+    _chacha: chacha, _Poly1305: Poly1305,
   };
 })();
 
