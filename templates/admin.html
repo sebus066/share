@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Administration{% endblock %}
+{% block sidebar_disk %}{% include "disk.html" %}{% endblock %}
 {% block content %}
 <div class="page-head"><div><p class="eyebrow">Administration</p><h1>Utilisateurs</h1></div></div>
-{% include "disk.html" %}
 <section class="card" id="mise-a-jour">
   <p class="eyebrow">Serveur</p>
   <h2>Mise à jour et sauvegarde</h2>

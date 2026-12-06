@@ -16,13 +16,16 @@
   {% if let Some(name) = nav.username %}
   <aside class="sidebar">
     <a class="brand" href="/"><img src="/static/logo.svg" alt=""><span>share<span class="dot">.</span></span></a>
-    <a href="/new" class="btn btn-new">+ Envoyer des fichiers</a>
+    <a href="/new" class="btn btn-new"><span class="plus" aria-hidden="true">+</span> Envoyer des fichiers</a>
     <nav class="side-nav">
-      <a href="/partages">Mes partages</a>
-      <a href="/cloud">Cloud chiffré</a>
-      <a href="/profil">Mon profil</a>
-      {% if nav.is_admin %}<a href="/admin">Administration</a>{% endif %}
+      <a href="/partages" {% block nav_partages %}{% endblock %}><span class="ic" aria-hidden="true">▤</span>Mes partages</a>
+      <a href="/new" {% block nav_envoyer %}{% endblock %}><span class="ic" aria-hidden="true">⇪</span>Envoyer des fichiers</a>
+      <a href="/cloud" {% block nav_cloud %}{% endblock %}><span class="ic" aria-hidden="true">☁</span>Cloud chiffré</a>
+      <hr>
+      <a href="/profil" {% block nav_profil %}{% endblock %}><span class="ic" aria-hidden="true">⚙</span>Mon profil</a>
+      {% if nav.is_admin %}<a href="/admin" {% block nav_admin %}{% endblock %}><span class="ic" aria-hidden="true">⛨</span>Administration</a>{% endif %}
     </nav>
+    {% block sidebar_disk %}{% endblock %}
     <form method="post" action="/logout" class="inline side-foot">
       <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
       <button type="submit" class="link" title="Connecté en tant que {{ name }}">Déconnexion · {{ name }}</button>
@@ -34,6 +37,15 @@
   </header>
   {% endif %}
   <div class="page">
+    {% if let Some(name) = nav.username %}
+    <div class="top">
+      <label class="search">
+        <span class="ic" aria-hidden="true">⌕</span>
+        <input type="search" placeholder="Rechercher dans mes partages" aria-label="Rechercher" data-filter>
+      </label>
+      <span class="avatar" aria-hidden="true">{{ name.chars().next().unwrap_or('?') }}</span>
+    </div>
+    {% endif %}
     <main>
       {% block content %}{% endblock %}
     </main>

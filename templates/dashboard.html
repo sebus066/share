@@ -1,14 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Mes partages{% endblock %}
+{% block nav_partages %}class="on" aria-current="page"{% endblock %}
+{% block sidebar_disk %}{% include "disk.html" %}{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
-    <p class="eyebrow">{{ shares.len() }} partage{% if shares.len() > 1 %}s{% endif %}</p>
     <h1>Mes partages</h1>
+    <p class="crumbs">{{ active }} partage{% if active > 1 %}s{% endif %} actif{% if active > 1 %}s{% endif %} · {{ encrypted }} chiffré{% if encrypted > 1 %}s{% endif %}</p>
   </div>
-  <a href="/new" class="btn">+ Nouveau partage</a>
+  <a href="/new" class="btn">Envoyer des fichiers</a>
 </div>
-{% include "disk.html" %}
 {% if shares.is_empty() %}
 <section class="card empty">
   <p class="display">Rien ici pour l'instant.</p>
@@ -16,30 +17,47 @@
   <a href="/new" class="btn">Envoyer des fichiers</a>
 </section>
 {% else %}
-<ul class="shares">
-{% for s in shares %}
-  <li class="share-card{% if !s.active %} inactive{% endif %}">
-    <div>
-      <a href="/s/{{ s.id }}" class="share-title">{{ s.title }}</a>
-      <div class="meta muted small"><span class="mono">/s/{{ s.id }}</span> · créé le {{ s.created }}</div>
-      {% if s.protected %}<span class="tag">mot de passe</span>{% endif %}
-      {% if let Some(e) = s.encryption %}<span class="tag tag-enc"><span class="lock" aria-hidden="true"></span>{{ e }}</span>{% endif %}
-      {% if !s.active %}<span class="tag tag-off">terminé</span>{% endif %}
-    </div>
-    <dl class="stats">
-      <div><dt>Contenu</dt><dd>{{ s.files }} fich. · {{ s.size }}</dd></div>
-      <div><dt>Téléchargés</dt><dd>{{ s.downloads }}</dd></div>
-      <div><dt>Expire</dt><dd>{{ s.expires }}</dd></div>
-    </dl>
-    <div class="share-actions">
-      <button type="button" class="btn btn-small btn-ghost" data-copy="/s/{{ s.id }}"{% if s.link_key %} data-key-for="{{ s.id }}"{% endif %}>Copier le lien</button>
-      <form method="post" action="/shares/{{ s.id }}/delete" class="inline" data-confirm="Supprimer ce partage et ses fichiers ?">
-        <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
-        <button type="submit" class="btn btn-small btn-danger" title="Supprimer">Supprimer</button>
-      </form>
-    </div>
-  </li>
-{% endfor %}
-</ul>
+<div class="card flush table-wrap">
+<table class="shares-table">
+  <thead>
+    <tr>
+      <th>Nom</th>
+      <th>Contenu</th>
+      <th>Expire</th>
+      <th>Téléchargés</th>
+      <th><span class="sr-only">Actions</span></th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for s in shares %}
+    <tr class="share-row{% if !s.active %} inactive{% endif %}">
+      <td>
+        <div class="name-cell">
+          <span class="file-badge{% if s.encryption.is_some() %} enc{% endif %}" aria-hidden="true">{% if s.encryption.is_some() %}<span class="lock"></span>{% else %}↗{% endif %}</span>
+          <span>
+            <a href="/s/{{ s.id }}" class="share-title">{{ s.title }}</a>
+            <span class="tags">
+              {% if s.protected %}<span class="tag">mot de passe</span>{% endif %}
+              {% if let Some(e) = s.encryption %}<span class="tag tag-enc"><span class="lock" aria-hidden="true"></span>{{ e }}</span>{% endif %}
+              {% if !s.active %}<span class="tag tag-off">terminé</span>{% endif %}
+            </span>
+          </span>
+        </div>
+      </td>
+      <td class="muted">{{ s.files }} fich. · {{ s.size }}</td>
+      <td class="muted">{{ s.expires }}</td>
+      <td class="muted">{{ s.downloads }}</td>
+      <td class="row-actions">
+        <button type="button" class="btn btn-ghost btn-small" data-copy="/s/{{ s.id }}"{% if s.link_key %} data-key-for="{{ s.id }}"{% endif %}>Copier le lien</button>
+        <form method="post" action="/shares/{{ s.id }}/delete" class="inline" data-confirm="Supprimer ce partage et ses fichiers ?">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
+          <button type="submit" class="btn btn-danger btn-small" title="Supprimer">Supprimer</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
 {% endif %}
 {% endblock %}

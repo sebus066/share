@@ -91,20 +91,92 @@
     const saltR = C.randomSalt();
     const wrapP = await derive(pass, saltP);
     const wrapR = await derive(recovery, saltR);
+    const check = await master.makeCheck();
     await api("/api/drive/keys", {
       method: "POST",
       body: {
         algo: ALGO,
         salt: saltP,
-        check: await master.makeCheck(),
+        check,
         wrapped_key: await C.wrapKey(wrapP, master.raw),
         recovery_salt: saltR,
         recovery_wrapped: await C.wrapKey(wrapR, master.raw),
       },
     });
     key = master;
+    keyState = { ...keyState, check };
+    await rememberOnDevice(master);
     $("recovery-phrase").textContent = recovery;
     show("gate-recovery");
+  }
+
+  // ---- Mémoire de l'appareil : évite de retaper la phrase à chaque visite ----
+  // La clé du cloud est scellée par une clé AES non exportable, stockée dans IndexedDB.
+  // Elle reste donc liée à ce profil de navigateur. Déconnexion ou « Verrouiller » l'effacent.
+
+  const DEVICE_DB = "share-device";
+
+  function openDeviceDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DEVICE_DB, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("kv");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function deviceRun(mode, fn) {
+    const db = await openDeviceDb();
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction("kv", mode);
+        const req = fn(tx.objectStore("kv"));
+        tx.oncomplete = () => resolve(req ? req.result : undefined);
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  }
+
+  const deviceGet = (k) => deviceRun("readonly", (st) => st.get(k));
+  const devicePut = (k, v) => deviceRun("readwrite", (st) => st.put(v, k));
+
+  /** Efface la clé mémorisée sur cet appareil. */
+  async function forgetDevice() {
+    try {
+      await deviceRun("readwrite", (st) => st.clear());
+    } catch {
+      // Stockage indisponible : rien à effacer.
+    }
+  }
+
+  async function rememberOnDevice(master, check = keyState.check) {
+    try {
+      const device = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, device, master.raw));
+      await devicePut("device", device);
+      await devicePut("sealed", { iv, ct, check });
+    } catch {
+      // Sans IndexedDB, on demande simplement la phrase à chaque visite.
+    }
+  }
+
+  /** Recharge la clé mémorisée, si elle correspond bien à ce cloud. */
+  async function restoreFromDevice() {
+    try {
+      const device = await deviceGet("device");
+      const sealed = await deviceGet("sealed");
+      if (!device || !sealed || sealed.check !== keyState.check) return null;
+      const raw = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.iv }, device, sealed.ct));
+      const master = new C.ShareKey(ALGO, raw);
+      if (!(await master.verify(keyState.check))) throw new Error("clé incohérente");
+      return master;
+    } catch {
+      await forgetDevice();
+      return null;
+    }
   }
 
   async function unlockWith(getKey, state, pass) {
@@ -114,6 +186,7 @@
       const master = await C.unwrapKey(kek, ALGO, state.wrapped);
       if (!(await master.verify(state.check))) throw new Error("bad key");
       key = master;
+      await rememberOnDevice(master);
     } catch {
       showError("Phrase incorrecte.");
       return;
@@ -444,7 +517,18 @@
     const box = $("items");
     box.replaceChildren();
     const withThumbs = [];
+    // Titres de section, comme dans le cloud Google (visibles en vue grille seulement).
+    let headFolders = false;
+    let headFiles = false;
     for (const it of items) {
+      if (it.kind === "folder" && !headFolders && items.some((x) => x.kind === "folder")) {
+        box.append(sectionHead("Dossiers"));
+        headFolders = true;
+      }
+      if (it.kind !== "folder" && !headFiles) {
+        box.append(sectionHead("Fichiers"));
+        headFiles = true;
+      }
       const el = card(it);
       box.append(el);
       if (isImage(it)) withThumbs.push([it, el]);
@@ -452,6 +536,14 @@
     $("drop-empty").hidden = items.length > 0;
     setView(view);
     fillThumbs(withThumbs);
+  }
+
+  function sectionHead(label) {
+    const h = document.createElement("p");
+    h.className = "section-h";
+    h.setAttribute("role", "presentation");
+    h.textContent = label;
+    return h;
   }
 
   function card(item) {
@@ -473,10 +565,19 @@
 
     const meta = document.createElement("span");
     meta.className = "drive-meta";
-    const parts = [];
-    if (item.kind === "file") parts.push(item.size == null ? "—" : fmt(item.size));
-    parts.push(date(item.created_at));
-    meta.textContent = parts.join(" · ");
+    if (item.kind === "file") {
+      const size = document.createElement("span");
+      size.className = "m-size";
+      size.textContent = item.size == null ? "—" : fmt(item.size);
+      const sep = document.createElement("span");
+      sep.className = "m-sep";
+      sep.textContent = " · ";
+      meta.append(size, sep);
+    }
+    const when = document.createElement("span");
+    when.className = "m-date";
+    when.textContent = date(item.created_at);
+    meta.append(when);
 
     const more = document.createElement("button");
     more.type = "button";
@@ -486,7 +587,11 @@
     more.setAttribute("aria-label", `Actions pour ${item.name}`);
     more.addEventListener("click", (e) => { e.stopPropagation(); openMenu(item, more); });
 
-    el.append(icon, name, meta, more);
+    const owner = document.createElement("span");
+    owner.className = "m-owner";
+    owner.textContent = "moi";
+
+    el.append(icon, name, owner, meta, more);
 
     const open = () => {
       if (item.kind === "folder") openFolder({ id: item.id, name: item.name }, [...trail, { id: item.id, name: item.name }]);
@@ -1108,10 +1213,21 @@
     if (!keyState.configured) {
       show("gate-setup");
     } else {
-      show("gate-unlock");
+      const master = await restoreFromDevice();
+      if (master) {
+        key = master;
+        await enter().catch((err) => showError(err.message));
+      } else {
+        show("gate-unlock");
+      }
     }
   }
 
+  $("btn-lock").addEventListener("click", async () => {
+    await forgetDevice();
+    key = null;
+    location.reload();
+  });
   $("setup-form").addEventListener("submit", (e) => onSetup(e).catch((err) => showError(err.message)));
   $("unlock-form").addEventListener("submit", onUnlock);
   $("recover-form").addEventListener("submit", onRecover);

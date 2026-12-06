@@ -109,3 +109,28 @@ document.addEventListener("submit", (e) => {
   const form = e.target.closest("form[data-confirm]");
   if (form && !window.confirm(form.dataset.confirm)) e.preventDefault();
 });
+
+// Recherche dans la liste des partages : masque les lignes qui ne correspondent pas.
+document.addEventListener("input", (e) => {
+  if (!e.target.matches("[data-filter]")) return;
+  const q = e.target.value.trim().toLowerCase();
+  document.querySelectorAll("tr.share-row").forEach((row) => {
+    row.hidden = q !== "" && !row.textContent.toLowerCase().includes(q);
+  });
+});
+
+// Déconnexion : on efface aussi la clé mémorisée sur cet appareil avant de quitter.
+document.addEventListener("submit", (e) => {
+  const form = e.target;
+  if (!form.matches || !form.matches('form[action="/logout"]') || form.dataset.cleared) return;
+  e.preventDefault();
+  const go = () => { form.dataset.cleared = "1"; form.submit(); };
+  try {
+    const req = indexedDB.deleteDatabase("share-device");
+    req.onsuccess = go;
+    req.onerror = go;
+    req.onblocked = go;
+  } catch {
+    go();
+  }
+});

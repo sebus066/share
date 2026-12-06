@@ -105,6 +105,10 @@ pub struct HomePage {
 pub struct DashboardPage {
     pub nav: Nav,
     pub shares: Vec<ShareRow>,
+    /// Shares still reachable (not expired or used up).
+    pub active: usize,
+    /// Shares that are end-to-end encrypted.
+    pub encrypted: usize,
     pub disk: Option<DiskInfo>,
 }
 

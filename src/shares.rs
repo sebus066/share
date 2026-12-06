@@ -161,7 +161,7 @@ pub async fn dashboard(State(state): State<AppState>, AuthUser(user): AuthUser) 
     .await?;
 
     let t = now();
-    let shares = rows
+    let shares: Vec<ShareRow> = rows
         .into_iter()
         .map(|r| {
             let exhausted = r.max_downloads.is_some_and(|m| r.download_count >= m);
@@ -184,8 +184,10 @@ pub async fn dashboard(State(state): State<AppState>, AuthUser(user): AuthUser) 
             }
         })
         .collect();
+    let active = shares.iter().filter(|s| s.active).count();
+    let encrypted = shares.iter().filter(|s| s.encryption.is_some()).count();
     let disk = crate::disk::info(&state).await?;
-    Ok(render(&DashboardPage { nav: Nav::from(&user), shares, disk }))
+    Ok(render(&DashboardPage { nav: Nav::from(&user), shares, active, encrypted, disk }))
 }
 
 pub async fn new_page(State(state): State<AppState>, AuthUser(user): AuthUser) -> AppResult<Response> {

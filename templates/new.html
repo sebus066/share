@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Nouveau partage{% endblock %}
 {% block head %}<script src="/static/crypto.js" defer></script><script src="/static/upload.js" defer></script>{% endblock %}
+{% block sidebar_disk %}{% include "disk.html" %}{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -8,7 +9,6 @@
     <h1>Qu'envoyez-vous ?</h1>
   </div>
 </div>
-{% include "disk.html" %}
 <form id="upload-form" class="card stack" data-max-size="{{ max_size_bytes }}">
   <div id="dropzone" class="dropzone" tabindex="0">
     <input type="file" id="file-input" multiple hidden>

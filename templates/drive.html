@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Cloud{% endblock %}
+{% block sidebar_disk %}<div class="cloud-quota"><p id="drive-quota" class="muted small"></p></div>{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -58,19 +59,20 @@
   <div class="drive-toolbar">
     <nav id="crumbs" class="crumbs" aria-label="Emplacement"></nav>
     <div class="drive-actions">
+      <button type="button" class="btn btn-ghost btn-small" id="btn-lock" title="Oublier la clé sur cet appareil">Verrouiller</button>
       <div class="view-toggle" role="group" aria-label="Affichage">
-        <button type="button" class="btn btn-small" id="view-grid" aria-pressed="true">Grille</button>
-        <button type="button" class="btn btn-small" id="view-list" aria-pressed="false">Liste</button>
+        <button type="button" class="icon-btn" id="view-grid" aria-pressed="true" aria-label="Affichage en grille" title="Grille">▦</button>
+        <button type="button" class="icon-btn" id="view-list" aria-pressed="false" aria-label="Affichage en liste" title="Liste">☰</button>
       </div>
-      <button type="button" class="btn btn-small" id="btn-folder">+ Nouveau dossier</button>
+      <button type="button" class="btn btn-ghost btn-small" id="btn-folder">+ Nouveau dossier</button>
       <label class="btn btn-small" for="file-input">Importer</label>
       <input type="file" id="file-input" multiple hidden>
     </div>
   </div>
-  <p id="drive-quota" class="muted small"></p>
   <p id="drive-progress" class="muted small" hidden></p>
 
   <div id="drop-zone" class="drop-zone">
+    <div class="list-head" aria-hidden="true"><span>Nom</span><span>Propriétaire</span><span>Taille</span><span>Date d'envoi</span><span></span></div>
     <div id="items" class="items grid" role="list"></div>
     <p id="drop-empty" class="drop-empty muted" hidden>Glissez des fichiers ici, ou utilisez « Importer ».</p>
     <div id="drop-hint" class="drop-hint" hidden>Déposez pour envoyer dans ce dossier</div>
