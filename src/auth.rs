@@ -133,7 +133,7 @@ async fn has_users(state: &AppState) -> AppResult<bool> {
     Ok(n > 0)
 }
 
-async fn start_session(state: &AppState, jar: CookieJar, user_id: &str) -> AppResult<CookieJar> {
+pub async fn start_session(state: &AppState, jar: CookieJar, user_id: &str) -> AppResult<CookieJar> {
     let token = random_id(43);
     sqlx::query("INSERT INTO sessions (token, user_id, expires_at, csrf_token) VALUES (?, ?, ?, ?)")
         .bind(&token)

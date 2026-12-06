@@ -115,10 +115,10 @@
         <label><input type="radio" name="share-mode" value="people"> Personnes précises</label>
       </fieldset>
       <div id="share-people" class="share-people" hidden>
-        <label>Identifiants des destinataires, séparés par des virgules
-          <input type="text" id="share-people-input" placeholder="alice, bob" autocomplete="off">
+        <label>Identifiants ou adresses e-mail, séparés par des virgules
+          <input type="text" id="share-people-input" placeholder="alice, bob@exemple.fr" autocomplete="off">
         </label>
-        <p class="muted small">Chacun doit avoir un compte et avoir ouvert son cloud. Seuls ces comptes verront le partage, dans « Partagé avec moi ».</p>
+        <p class="muted small">Un compte existant reçoit le partage dans « Partagé avec moi ». Une adresse sans compte reçoit un lien pour créer le sien ; le partage lui arrive après son inscription, dès que vous ouvrez votre cloud.</p>
       </div>
       <p id="share-link-note" class="muted small">Le destinataire n'a pas besoin de compte. Le lien contient la clé de déchiffrement : ne le donnez qu'à qui vous voulez.</p>
       <div class="share-options">
@@ -149,6 +149,7 @@
       <div id="share-qr" class="share-qr" aria-label="QR code du lien"></div>
     </div>
     <p id="share-people-done" class="share-people-done" hidden></p>
+    <div id="share-invites" class="share-invites" hidden></div>
   </section>
 
   <section id="history" class="card" hidden>

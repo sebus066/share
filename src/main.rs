@@ -6,6 +6,7 @@ mod maintenance;
 mod reset;
 mod disk;
 mod drive;
+mod invites;
 mod ratelimit;
 mod shares;
 mod util;
@@ -225,6 +226,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/drive/users/{username}/pubkey", get(drive::api_pubkey))
         .route("/api/drive/shares/{id}/recipients", post(drive::api_recipients_set))
         .route("/api/drive/shared", get(drive::api_shared))
+        .route("/api/drive/invitations", post(invites::api_invitation_create))
+        .route("/api/drive/shares/{id}/pending", post(invites::api_pending_set))
+        .route("/api/drive/pending", get(invites::api_pending_list))
+        .route("/invite/{token}", get(invites::invite_page))
+        .route("/invite", post(invites::invite_submit))
         .route("/api/drive/keys/passphrase", post(drive::api_passphrase_change))
         .route("/api/drive/folders/tree", get(drive::api_folders_tree))
         .route("/api/drive/list", get(drive::api_list))

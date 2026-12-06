@@ -247,6 +247,20 @@ pub struct ResetPage {
 }
 
 #[derive(Template)]
+#[template(path = "invite.html")]
+pub struct InvitePage {
+    pub nav: Nav,
+    /// Invitation token to resend with the form.
+    pub token: String,
+    /// Address the account must use (fixed by the invitation).
+    pub email: String,
+    pub username: String,
+    /// The link is unknown, used or expired.
+    pub invalid: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Template)]
 #[template(path = "admin.html")]
 pub struct AdminPage {
     pub nav: Nav,

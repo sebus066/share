@@ -25,7 +25,7 @@ const LINK_SECONDS: i64 = 60 * 60;
 const RESEND_SECONDS: i64 = 5 * 60;
 const GENERIC_SENT: &str = "Si cette adresse correspond à un compte, un lien de réinitialisation vient d'être envoyé. Pensez à regarder vos courriers indésirables.";
 
-fn digest(token: &str) -> String {
+pub fn digest(token: &str) -> String {
     Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 

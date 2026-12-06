@@ -884,6 +884,16 @@ pub async fn api_recipients_set(
         .bind(now())
         .execute(&mut *tx)
         .await?;
+        // Si ce compte venait d'une invitation, sa clé est maintenant enveloppée : le partage en attente est clos.
+        sqlx::query(
+            "DELETE FROM pending_shares WHERE share_id = ? AND sender_id = ?
+             AND invite_id IN (SELECT id FROM invitations WHERE user_id = ?)",
+        )
+        .bind(&id)
+        .bind(&user.id)
+        .bind(&recipient_id)
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     Ok(Json(json!({ "ok": true, "count": req.recipients.len() })))

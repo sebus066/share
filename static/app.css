@@ -1151,3 +1151,7 @@ body.shell main { border: 0; border-radius: 16px 0 0 0; box-shadow: none; backgr
   #cloud .items.list .m-date, #cloud .items.list .drive-item.folder .m-date { display: none; }
   #cloud .items.list .drive-more { grid-column: 3; }
 }
+
+/* Liens d invitation affichés après un partage à une adresse sans compte */
+.share-invite { margin-top: .75rem; }
+.share-invite input { width: 100%; }

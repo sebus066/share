@@ -11,6 +11,7 @@
 
   let key = null; // clé du cloud (ShareKey), en mémoire seulement
   let myPriv = null; // clé privée de partage (CryptoKey), en mémoire seulement
+  let myPubKey = null; // clé publique de partage de ce compte (base64url)
   let folder = null; // dossier courant : null = racine
   let trail = []; // chemin jusqu'au dossier courant
   let current = null; // fichier dont l'historique est affiché
@@ -223,6 +224,8 @@
     await ensureKeypair();
     await load();
     await loadShared();
+    // Partages destinés à des personnes qui viennent de créer leur compte.
+    await finalizePending().catch(() => {});
   }
 
   // ---- Partage avec d'autres comptes : paire de clés, par compte ----
@@ -231,6 +234,7 @@
   async function ensureKeypair() {
     const state = await api("/api/drive/keys");
     if (state.pub_key) {
+      myPubKey = state.pub_key;
       myPriv = await C.importPrivate(await C.openSlot(key, 3, state.priv_wrapped));
       return;
     }
@@ -239,7 +243,32 @@
       method: "POST",
       body: { pub_key: pair.pub, priv_wrapped: await C.sealSlot(key, 3, pair.priv) },
     });
+    myPubKey = pair.pub;
     myPriv = await C.importPrivate(pair.priv);
+  }
+
+  /**
+   * Envoie la clé des partages faits à une adresse invitée, une fois que cette
+   * personne a créé son compte et son cloud. La clé est d'abord ouverte avec la
+   * clé de l'expéditeur, puis rechiffrée pour le destinataire : le serveur ne la voit jamais.
+   */
+  async function finalizePending() {
+    const { pending } = await api("/api/drive/pending");
+    const self = await C.importPublic(myPubKey);
+    for (const p of pending) {
+      try {
+        const info = await api(`/api/drive/users/${encodeURIComponent(p.username)}/pubkey`);
+        const raw = await C.openFromPeer(myPriv, self, p.self_wrapped);
+        const wrapped = await C.sealForPeer(myPriv, await C.importPublic(info.pub_key), raw);
+        await api(`/api/drive/shares/${p.share_id}/recipients`, {
+          method: "POST",
+          body: { recipients: [{ username: info.username, wrapped_key: wrapped }] },
+        });
+      } catch (err) {
+        // Pas encore de cloud pour ce compte, ou partage indisponible : on réessaiera à la prochaine ouverture.
+        console.warn("Partage en attente non envoyé :", err);
+      }
+    }
   }
 
   // ---- Affichage : grille ou liste, comme un gestionnaire de fichiers ----
@@ -739,7 +768,7 @@
 
   async function copyToShare(entries, options) {
     const S = C.ShareKey.random(ALGO);
-    const restricted = !!options.recipients;
+    const restricted = options.people.length > 0 || options.invites.length > 0;
     const { id } = await api("/api/shares", {
       method: "POST",
       body: {
@@ -782,34 +811,80 @@
     await api(`/api/shares/${id}/complete`, { method: "POST" });
     if (restricted) {
       // La clé du partage est enveloppée pour chaque destinataire (ECDH) : le serveur ne la voit jamais.
-      const wrapped = await Promise.all(
-        options.recipients.map(async (r) => ({
-          username: r.username,
-          wrapped_key: await C.sealForPeer(myPriv, r.pub, S.raw),
-        })),
-      );
-      await api(`/api/drive/shares/${id}/recipients`, { method: "POST", body: { recipients: wrapped } });
+      if (options.people.length) {
+        const wrapped = await Promise.all(
+          options.people.map(async (r) => ({
+            username: r.username,
+            wrapped_key: await C.sealForPeer(myPriv, r.pub, S.raw),
+          })),
+        );
+        await api(`/api/drive/shares/${id}/recipients`, { method: "POST", body: { recipients: wrapped } });
+      }
+      // Pour une adresse sans compte, la clé est gardée chiffrée pour l'expéditeur seul,
+      // jusqu'à ce que la personne ait un cloud (voir finalizePending).
+      const self = await C.importPublic(myPubKey);
+      for (const inv of options.invites) {
+        await api(`/api/drive/shares/${id}/pending`, {
+          method: "POST",
+          body: { invite_id: inv.id, self_wrapped: await C.sealForPeer(myPriv, self, S.raw) },
+        });
+      }
       return null;
     }
     return `${location.origin}/s/${id}#k=${S.linkSecret()}`;
   }
 
-  /** Résout les identifiants saisis en clés publiques ; échoue si un compte n'a pas de cloud. */
+  /**
+   * Résout les destinataires saisis. Un identifiant de compte donne sa clé publique
+   * (le compte doit avoir ouvert son cloud). Une adresse e-mail est soit celle d'un
+   * compte existant, soit une invitation à créer le sien.
+   */
   async function resolveRecipients(text) {
-    const names = [...new Set(text.split(",").map((n) => n.trim()).filter(Boolean))];
-    if (!names.length) throw new Error("Indiquez au moins un destinataire.");
-    if (names.length > 50) throw new Error("Maximum 50 destinataires par partage.");
-    const out = [];
-    for (const name of names) {
+    const entries = [...new Set(text.split(",").map((n) => n.trim()).filter(Boolean))];
+    if (!entries.length) throw new Error("Indiquez au moins un destinataire.");
+    if (entries.length > 50) throw new Error("Maximum 50 destinataires par partage.");
+    const people = [];
+    const invites = [];
+    for (const entry of entries) {
+      let username = entry;
+      if (entry.includes("@")) {
+        const res = await api("/api/drive/invitations", { method: "POST", body: { email: entry } });
+        if (res.url) {
+          invites.push(res);
+          continue;
+        }
+        username = res.username;
+      }
       let info;
       try {
-        info = await api(`/api/drive/users/${encodeURIComponent(name)}/pubkey`);
+        info = await api(`/api/drive/users/${encodeURIComponent(username)}/pubkey`);
       } catch {
-        throw new Error(`« ${name} » est introuvable ou n'a pas encore ouvert son cloud.`);
+        throw new Error(`« ${entry} » est introuvable ou n'a pas encore ouvert son cloud.`);
       }
-      out.push({ username: info.username, pub: await C.importPublic(info.pub_key) });
+      people.push({ username: info.username, pub: await C.importPublic(info.pub_key) });
     }
-    return out;
+    return { people, invites };
+  }
+
+  /** Affiche les liens d'invitation à copier et envoyer soi-même. */
+  function showInvites(invites) {
+    const box = $("share-invites");
+    box.replaceChildren();
+    for (const inv of invites) {
+      const row = document.createElement("div");
+      row.className = "share-invite";
+      const label = document.createElement("p");
+      label.className = "muted small";
+      label.textContent = `Lien pour ${inv.email} (valable 14 jours, une seule utilisation) :`;
+      const input = document.createElement("input");
+      input.type = "text";
+      input.readOnly = true;
+      input.value = inv.url;
+      input.addEventListener("focus", () => input.select());
+      row.append(label, input);
+      box.append(row);
+    }
+    box.hidden = invites.length === 0;
   }
 
   function shareMode() {
@@ -836,6 +911,7 @@
     $("share-form").hidden = false;
     $("share-result").hidden = true;
     $("share-people-done").hidden = true;
+    showInvites([]);
     $("share-people-input").value = "";
     setShareMode("link");
     $("share-progress").textContent = "";
@@ -857,7 +933,8 @@
     $("share-go").disabled = true;
     $("share-progress").textContent = "Préparation du partage…";
     try {
-      const recipients = shareMode() === "people" ? await resolveRecipients($("share-people-input").value) : null;
+      const { people, invites } =
+        shareMode() === "people" ? await resolveRecipients($("share-people-input").value) : { people: [], invites: [] };
       const entries = await collectFiles(shareTarget, "");
       if (!entries.length) throw new Error("Rien à partager : cet élément ne contient aucun fichier.");
       const days = Number($("share-expires").value);
@@ -865,13 +942,21 @@
       const link = await copyToShare(entries, {
         expires_in: days ? days * 86400 : null,
         max_downloads: max > 0 ? max : null,
-        recipients,
+        people,
+        invites,
       });
       $("share-form").hidden = true;
       if (link === null) {
-        $("share-people-done").textContent =
-          `Partagé avec ${recipients.map((r) => r.username).join(", ")}. Ils le trouvent dans « Partagé avec moi ».`;
+        const parts = [];
+        if (people.length) {
+          parts.push(`Partagé avec ${people.map((r) => r.username).join(", ")}. Ils le trouvent dans « Partagé avec moi ».`);
+        }
+        if (invites.length) {
+          parts.push("Les autres reçoivent un lien pour créer leur compte. Le partage leur arrive quand ils se sont inscrits et que vous avez ouvert votre cloud.");
+        }
+        $("share-people-done").textContent = parts.join(" ");
         $("share-people-done").hidden = false;
+        showInvites(invites);
       } else {
         $("share-link").value = link;
         renderQr(link);
