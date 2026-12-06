@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Accueil{% endblock %}
+{% block content %}
+<header class="home-hero">
+  <p class="eyebrow">Tableau de bord</p>
+  <h1 class="display">Bonjour{% if let Some(name) = nav.username %} <em>{{ name }}</em>{% endif %}.</h1>
+  <p class="muted home-lead">Que voulez-vous faire aujourd'hui ?</p>
+</header>
+
+<div class="home-grid">
+  <article class="home-panel home-panel-send">
+    <div class="home-art" aria-hidden="true">
+      <svg viewBox="0 0 96 96" width="96" height="96">
+        <rect x="8" y="30" width="80" height="54" rx="10" fill="var(--card)" stroke="var(--line)" stroke-width="2.5"/>
+        <path d="M8 40 L48 62 L88 40" fill="none" stroke="var(--line)" stroke-width="2.5" stroke-linejoin="round"/>
+        <circle cx="48" cy="22" r="14" fill="var(--accent)" stroke="var(--line)" stroke-width="2.5"/>
+        <path d="M48 29 V15 M42 21 L48 15 L54 21" fill="none" stroke="var(--accent-ink)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <h2>Envoyer des fichiers lourds</h2>
+    <p class="muted">Envoyez de gros fichiers et obtenez un lien à partager. Les liens peuvent expirer tout seuls, avec un mot de passe si vous voulez.</p>
+    <div class="home-actions">
+      <a href="/new" class="btn btn-lg">Envoyer des fichiers</a>
+    </div>
+  </article>
+
+  <article class="home-panel home-panel-cloud">
+    <div class="home-art" aria-hidden="true">
+      <svg viewBox="0 0 96 96" width="96" height="96">
+        <path d="M26 70 H70 A14 14 0 0 0 70 42 A22 22 0 0 0 28 36 A16 16 0 0 0 26 70 Z" fill="var(--card)" stroke="var(--line)" stroke-width="2.5" stroke-linejoin="round"/>
+        <rect x="40" y="50" width="16" height="13" rx="2.5" fill="var(--accent)" stroke="var(--line)" stroke-width="2.2"/>
+        <path d="M43 50 V45 A5 5 0 0 1 53 45 V50" fill="none" stroke="var(--line)" stroke-width="2.2"/>
+      </svg>
+    </div>
+    <h2>Cloud</h2>
+    <p class="muted">Vos fichiers personnels, chiffrés de bout en bout. Gardez-les, retrouvez-les et partagez-les quand vous voulez.</p>
+    <div class="home-actions">
+      <a href="/cloud" class="btn btn-lg btn-ghost">Ouvrir mon cloud</a>
+    </div>
+  </article>
+</div>
+
+<nav class="home-shortcuts" aria-label="Raccourcis">
+  <a href="/partages" class="chip">Mes partages</a>
+  <a href="/profil" class="chip">Mon profil</a>
+  {% if nav.is_admin %}<a href="/admin" class="chip">Administration</a>{% endif %}
+</nav>
+{% endblock %}

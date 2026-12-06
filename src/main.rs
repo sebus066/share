@@ -1,11 +1,15 @@
 mod admin;
 mod auth;
 mod error;
+mod mail;
+mod maintenance;
+mod reset;
 mod disk;
 mod drive;
 mod ratelimit;
 mod shares;
 mod util;
+mod version;
 mod views;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
@@ -29,8 +33,21 @@ pub struct AppState {
     pub limiter: Arc<ratelimit::RateLimiter>,
 }
 
+/// Serveur d'envoi des e-mails (réinitialisation du mot de passe). Sans
+/// `SHARE_SMTP_HOST`, la réinitialisation par e-mail est désactivée.
+/// Le mot de passe SMTP n'est jamais lu dans l'environnement : il vient d'un
+/// fichier (`SHARE_SMTP_PASSWORD_FILE`, par exemple un secret Docker).
+pub struct Smtp {
+    pub host: String,
+    pub port: u16,
+    pub user: Option<String>,
+    pub password: Option<String>,
+    pub from: String,
+}
+
 pub struct Config {
     pub bind: String,
+    pub smtp: Option<Smtp>,
     pub data_dir: PathBuf,
     /// Mark cookies `Secure`; turn on when served over HTTPS.
     pub secure_cookies: bool,
@@ -80,7 +97,19 @@ impl Config {
     fn from_env() -> Self {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
         let bind = var("SHARE_BIND").unwrap_or_else(|| "0.0.0.0:8080".into());
+        if var("SHARE_SMTP_PASSWORD").is_some() {
+            eprintln!("SHARE_SMTP_PASSWORD est ignoré : utilisez SHARE_SMTP_PASSWORD_FILE (fichier ou secret Docker).");
+        }
         Config {
+            smtp: var("SHARE_SMTP_HOST").map(|host| Smtp {
+                host,
+                port: var("SHARE_SMTP_PORT").and_then(|p| p.parse().ok()).unwrap_or(587),
+                user: var("SHARE_SMTP_USER"),
+                password: var("SHARE_SMTP_PASSWORD_FILE")
+                    .and_then(|p| std::fs::read_to_string(p.trim()).map_err(|e| eprintln!("SHARE_SMTP_PASSWORD_FILE illisible : {e}")).ok())
+                    .map(|s| s.trim().to_string()),
+                from: var("SHARE_SMTP_FROM").unwrap_or_else(|| "share <ne-pas-repondre@localhost>".into()),
+            }),
             public_url: public_url(var("SHARE_BASE_URL"), &bind),
             bind,
             data_dir: var("SHARE_DATA_DIR").unwrap_or_else(|| "./data".into()).into(),
@@ -167,10 +196,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/", get(shares::dashboard))
+        .route("/", get(shares::home))
+        .route("/partages", get(shares::dashboard))
         .route("/setup", get(auth::setup_page).post(auth::setup_submit))
         .route("/login", get(auth::login_page).post(auth::login_submit))
         .route("/logout", post(auth::logout))
+        .route("/profil", get(auth::profile_get))
+        .route("/profil/password", post(auth::profile_password))
+        .route("/profil/email", post(auth::profile_email))
+        .route("/profil/username", post(auth::profile_username))
+        .route("/mot-de-passe-oublie", get(reset::forgot_page).post(reset::forgot_submit))
+        .route("/reinitialiser", get(reset::reset_page).post(reset::reset_submit))
+        .route("/admin/users/{uid}/email", post(admin::set_email))
         .route("/new", get(shares::new_page))
         .route("/cloud", get(drive::page))
         .route("/shares/{id}/delete", post(shares::delete_share))
@@ -205,6 +242,9 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/users", post(admin::create_user))
         .route("/admin/users/{uid}/delete", post(admin::delete_user))
         .route("/admin/users/{uid}/quota", post(admin::set_quota))
+        .route("/admin/users/{uid}/password", post(admin::reset_password))
+        .route("/admin/backup", get(maintenance::backup))
+        .route("/admin/update", post(maintenance::update_request))
         .route("/admin/shares/{key}/delete", post(admin::delete_share))
         .route("/static/app.css", get(|| static_file("text/css", include_str!("../static/app.css"))))
         .route("/static/app.js", get(|| static_file("text/javascript", include_str!("../static/app.js"))))
@@ -212,6 +252,7 @@ pub fn router(state: AppState) -> Router {
         .route("/static/crypto.js", get(|| static_file("text/javascript", include_str!("../static/crypto.js"))))
         .route("/static/qrcode.js", get(|| static_file("text/javascript", include_str!("../static/qrcode.js"))))
         .route("/static/drive.js", get(|| static_file("text/javascript", include_str!("../static/drive.js"))))
+        .route("/static/zip.js", get(|| static_file("text/javascript", include_str!("../static/zip.js"))))
         .route("/static/download.js", get(|| static_file("text/javascript", include_str!("../static/download.js"))))
         .route("/static/logo.svg", get(|| static_file("image/svg+xml", include_str!("../static/logo.svg"))))
         // Forms and JSON bodies are small. Chunk uploads read the raw body

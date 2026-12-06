@@ -3,25 +3,64 @@
 {% block content %}
 <div class="page-head"><div><p class="eyebrow">Administration</p><h1>Utilisateurs</h1></div></div>
 {% include "disk.html" %}
+<section class="card" id="mise-a-jour">
+  <p class="eyebrow">Serveur</p>
+  <h2>Mise à jour et sauvegarde</h2>
+  <p>Version installée : <strong class="mono">{{ update.version }}</strong>
+    {% if update.newer %}
+      · <span class="tag tag-enc">Version {% if let Some(l) = update.latest %}{{ l }}{% endif %} disponible</span>
+    {% else if update.latest.is_some() %}
+      · <span class="muted small">à jour</span>
+    {% else %}
+      · <span class="muted small">aucune version publiée sur GitHub</span>
+    {% endif %}
+  </p>
+  {% if update.pending %}
+  <p class="muted">Mise à jour demandée : le serveur la prend en charge dans la minute qui suit.</p>
+  {% else if let Some(st) = update.status %}
+  <p class="muted small">Dernière mise à jour : {{ st }}</p>
+  {% endif %}
+  <div class="actions">
+    <form method="post" action="/admin/update" class="inline" data-confirm="Mettre à jour share maintenant ? Le service sera redémarré, quelques secondes d'interruption.">
+      <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
+      <button type="submit" class="btn btn-small" {% if update.pending %}disabled{% endif %}>Mettre à jour</button>
+    </form>
+    <a class="btn btn-small" href="/admin/backup">Télécharger une sauvegarde complète</a>
+  </div>
+  <p class="muted small">La sauvegarde contient la base (comptes, mots de passe chiffrés, partages) et les fichiers chiffrés de tous les utilisateurs. Gardez-la en lieu sûr : elle ne contient pas la phrase secrète des clouds, donc les fichiers restent illisibles sans elle.</p>
+</section>
 <div class="table-wrap card flush">
 <table>
-  <thead><tr><th>Nom</th><th>Rôle</th><th>Partages</th><th>Espace utilisé</th><th>Quota cloud</th><th>Créé le</th><th></th></tr></thead>
+  <thead><tr><th>Nom</th><th>E-mail</th><th>Rôle</th><th>Partages</th><th>Espace utilisé</th><th>Quota cloud</th><th>Créé le</th><th></th></tr></thead>
   <tbody>
   {% for u in users %}
     <tr>
       <td>{{ u.username }}{% if u.is_me %} <span class="muted small">(vous)</span>{% endif %}</td>
+      <td>
+        <form method="post" action="/admin/users/{{ u.id }}/email" class="inline">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
+          <input type="email" name="email" value="{{ u.email }}" maxlength="254" placeholder="aucune" aria-label="Adresse e-mail de {{ u.username }}">
+          <button type="submit" class="btn btn-small">Enregistrer</button>
+        </form>
+      </td>
       <td>{% if u.is_admin %}Administrateur{% else %}Utilisateur{% endif %}</td>
       <td>{{ u.shares }}</td>
       <td class="mono">{{ u.size }}</td>
       <td>
         <form method="post" action="/admin/users/{{ u.id }}/quota" class="inline quota-form">
           <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
-          <input type="number" name="quota_mb" min="0" step="1" value="{{ u.quota_mb }}" placeholder="illimité" aria-label="Quota en Mo pour {{ u.username }}">
+          <input type="number" name="quota_mb" min="0" step="1" value="{{ u.quota_mb }}" placeholder="illimité" aria-label="Quota en Mo pour {{ u.username }}"> <span class="muted small">Mo</span>
           <button type="submit" class="btn btn-small">Enregistrer</button>
         </form>
       </td>
       <td>{{ u.created }}</td>
       <td class="actions">
+        <form method="post" action="/admin/users/{{ u.id }}/password" class="inline">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
+          <input type="password" name="password" minlength="8" required autocomplete="new-password" placeholder="Nouveau mot de passe" aria-label="Nouveau mot de passe pour {{ u.username }}">
+          <input type="password" name="confirm" minlength="8" required autocomplete="new-password" placeholder="Confirmer" aria-label="Confirmer le mot de passe de {{ u.username }}">
+          <button type="submit" class="btn btn-small">Changer</button>
+        </form>
         {% if !u.is_me %}
         <form method="post" action="/admin/users/{{ u.id }}/delete" class="inline" data-confirm="Supprimer {{ u.username }} et tous ses partages ?">
           <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
@@ -79,6 +118,7 @@
   <form method="post" action="/admin/users" class="stack">
     <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
     <label>Nom d'utilisateur <input name="username" required maxlength="64" autocomplete="off"></label>
+    <label>Adresse e-mail <input type="email" name="email" required maxlength="254" autocomplete="off"></label>
     <label>Mot de passe <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
     <label class="check"><input type="checkbox" name="is_admin" value="1"> Administrateur</label>
     <button type="submit" class="btn">Créer</button>

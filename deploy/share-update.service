@@ -1,0 +1,13 @@
+# Service de mise à jour de share (déclenché par share-update.timer).
+# Installation : voir README, section « Mise à jour depuis l'application ».
+[Unit]
+Description=Mise à jour de share demandée par l'administrateur
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Dossier contenant docker-compose.yml, et nom du volume de données.
+Environment=SHARE_PROJECT_DIR=/home/UTILISATEUR/my-server
+Environment=SHARE_VOLUME=my-server_share-data
+ExecStart=/usr/local/bin/share-update.sh

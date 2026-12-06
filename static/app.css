@@ -708,3 +708,55 @@ tr.row-off td { color: var(--ink-soft); }
 .preview-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .preview-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 1rem 1rem; }
 .preview-body img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+
+/* Tableau de bord après connexion */
+.home-hero { margin: .5rem 0 2rem; }
+.home-hero .display { margin-bottom: .4rem; }
+.home-lead { font-size: 1.1rem; margin: 0; }
+
+.home-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem; }
+.home-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+  padding: 2rem 2rem 1.75rem;
+  background: var(--card);
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 6px 6px 0 var(--line);
+  overflow: hidden;
+  transition: transform .12s, box-shadow .12s;
+}
+.home-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 8px;
+  background: var(--accent);
+  border-bottom: 1.5px solid var(--line);
+}
+.home-panel-cloud::before { background: var(--ok); }
+.home-panel:hover { transform: translate(-2px, -2px); box-shadow: 8px 8px 0 var(--line); }
+.home-panel h2 { font-family: var(--serif); font-size: 1.7rem; margin: .5rem 0 0; }
+.home-panel p { margin: 0; line-height: 1.5; }
+.home-art { display: flex; justify-content: flex-start; margin-bottom: .25rem; }
+.home-art svg { width: 10rem; height: 10rem; }
+.home-actions { margin-top: auto; padding-top: 1rem; display: flex; gap: .6rem; flex-wrap: wrap; }
+.btn-lg { padding: .8rem 1.5rem; font-size: 1.05rem; border-radius: 10px; }
+
+.home-shortcuts { display: flex; gap: .6rem; flex-wrap: wrap; margin: 2.25rem 0 1rem; }
+.chip {
+  font-family: var(--sans);
+  display: inline-flex;
+  align-items: center;
+  padding: .45rem .95rem;
+  border: 1.5px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: var(--shadow-sm);
+}
+.chip:hover { background: var(--accent-soft); color: var(--ink); }

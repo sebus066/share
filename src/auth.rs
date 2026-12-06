@@ -14,7 +14,7 @@ use crate::{
     error::{AppError, AppResult},
     ratelimit::{LOGIN_PER_IP, LOGIN_PER_USER, blocked_message},
     util::{hash_password, now, random_id, verify_password},
-    views::{LoginPage, Nav, SetupPage, render, render_with_status},
+    views::{LoginPage, Nav, ProfilePage, SetupPage, render, render_with_status},
 };
 
 pub const SESSION_COOKIE: &str = "share_session";
@@ -153,15 +153,22 @@ async fn start_session(state: &AppState, jar: CookieJar, user_id: &str) -> AppRe
 }
 
 /// Inserts a user; returns `Ok(false)` when the username is taken.
-pub async fn create_user(state: &AppState, username: &str, password: String, is_admin: bool) -> AppResult<Option<String>> {
+pub async fn create_user(
+    state: &AppState,
+    username: &str,
+    email: &str,
+    password: String,
+    is_admin: bool,
+) -> AppResult<Option<String>> {
     let id = random_id(16);
     let hash = hash_password(password).await?;
     let res = sqlx::query(
-        "INSERT INTO users (id, username, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?, ?)
+        "INSERT INTO users (id, username, email, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(username) DO NOTHING",
     )
     .bind(&id)
     .bind(username)
+    .bind(email)
     .bind(hash)
     .bind(is_admin)
     .bind(now())
@@ -170,18 +177,49 @@ pub async fn create_user(state: &AppState, username: &str, password: String, is_
     Ok((res.rows_affected() == 1).then_some(id))
 }
 
-/// Checks a new username and password; returns the error message to show.
-pub fn validate_credentials(username: &str, password: &str) -> Option<&'static str> {
+/// Règles du nom d'utilisateur ; renvoie le message d'erreur à afficher.
+pub fn validate_username(username: &str) -> Option<&'static str> {
     if username.is_empty() || username.chars().count() > 64 {
         return Some("Le nom d'utilisateur doit faire entre 1 et 64 caractères.");
     }
     if !username.chars().all(|c| c.is_alphanumeric() || "._-@".contains(c)) {
         return Some("Le nom d'utilisateur ne peut contenir que des lettres, chiffres, « . », « _ », « - » et « @ ».");
     }
+    None
+}
+
+/// Checks a new username and password; returns the error message to show.
+pub fn validate_credentials(username: &str, password: &str) -> Option<&'static str> {
+    if let Some(e) = validate_username(username) {
+        return Some(e);
+    }
     if password.chars().count() < MIN_PASSWORD_LEN {
         return Some("Le mot de passe doit faire au moins 8 caractères.");
     }
     None
+}
+
+/// Forme minimale d'une adresse e-mail : une seule @, un domaine avec un point.
+pub fn valid_email(email: &str) -> bool {
+    let Some((local, domain)) = email.split_once('@') else {
+        return false;
+    };
+    email.len() <= 254
+        && !local.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && !domain.contains('@')
+        && !email.chars().any(|c| c.is_whitespace())
+}
+
+/// Vrai si une autre adresse que celle de `except` (ou toute adresse si `None`) porte déjà `email`.
+pub async fn email_taken(state: &AppState, email: &str, except: Option<&str>) -> AppResult<bool> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
+        .bind(email)
+        .fetch_optional(&state.db)
+        .await?;
+    Ok(row.is_some_and(|(id,)| Some(id.as_str()) != except))
 }
 
 // ---- First-run setup ----
@@ -196,6 +234,7 @@ pub async fn setup_page(State(state): State<AppState>) -> AppResult<Response> {
 #[derive(Deserialize)]
 pub struct SetupForm {
     username: String,
+    email: String,
     password: String,
     confirm: String,
 }
@@ -209,7 +248,9 @@ pub async fn setup_submit(
         return Ok(Redirect::to("/").into_response());
     }
     let username = f.username.trim().to_string();
+    let email = f.email.trim().to_lowercase();
     let error = validate_credentials(&username, &f.password)
+        .or_else(|| (!valid_email(&email)).then_some("Adresse e-mail invalide."))
         .or_else(|| (f.password != f.confirm).then_some("Les deux mots de passe ne correspondent pas."));
     if let Some(e) = error {
         return Ok(render_with_status(
@@ -218,7 +259,7 @@ pub async fn setup_submit(
         ));
     }
     // Only the very first account becomes admin; a concurrent setup loses on has_users.
-    let Some(id) = create_user(&state, &username, f.password, true).await? else {
+    let Some(id) = create_user(&state, &username, &email, f.password, true).await? else {
         return Ok(Redirect::to("/login").into_response());
     };
     let jar = start_session(&state, jar, &id).await?;
@@ -318,4 +359,160 @@ pub async fn logout(
     }
     let jar = jar.remove(Cookie::build(SESSION_COOKIE).path("/").build());
     Ok((jar, Redirect::to("/login")).into_response())
+}
+
+// ---- Mon profil : adresse e-mail et mot de passe ----
+
+#[derive(Deserialize)]
+pub struct PasswordForm {
+    #[serde(rename = "_csrf", default)]
+    csrf: String,
+    current: String,
+    password: String,
+    confirm: String,
+}
+
+#[derive(Deserialize)]
+pub struct UsernameForm {
+    #[serde(rename = "_csrf", default)]
+    csrf: String,
+    current: String,
+    username: String,
+}
+
+#[derive(Deserialize)]
+pub struct EmailForm {
+    #[serde(rename = "_csrf", default)]
+    csrf: String,
+    current: String,
+    email: String,
+}
+
+/// La page de profil, avec l'adresse actuelle et un message optionnel.
+async fn profile_page(state: &AppState, user: &User, status: StatusCode, error: Option<String>, notice: Option<String>) -> AppResult<Response> {
+    let email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = ?")
+        .bind(&user.id)
+        .fetch_one(&state.db)
+        .await?;
+    Ok(render_with_status(status, &ProfilePage {
+        nav: Nav::from(user),
+        username: user.username.clone(),
+        is_admin: user.is_admin,
+        email: email.unwrap_or_default(),
+        error,
+        notice,
+    }))
+}
+
+/// Vérifie le mot de passe actuel du compte connecté.
+async fn current_password_ok(state: &AppState, user: &User, current: &str) -> AppResult<bool> {
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+        .bind(&user.id)
+        .fetch_one(&state.db)
+        .await?;
+    verify_password(current.to_string(), hash).await
+}
+
+/// `GET /profil`
+pub async fn profile_get(State(state): State<AppState>, AuthUser(user): AuthUser) -> AppResult<Response> {
+    profile_page(&state, &user, StatusCode::OK, None, None).await
+}
+
+/// `POST /profil/password` : le mot de passe actuel est demandé. Les autres
+/// sessions du compte sont fermées ; celle-ci reste ouverte.
+pub async fn profile_password(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Form(f): Form<PasswordForm>,
+) -> AppResult<Response> {
+    user.check_csrf(&f.csrf)?;
+    let problem = if !current_password_ok(&state, &user, &f.current).await? {
+        Some("Le mot de passe actuel est incorrect.")
+    } else if f.password.chars().count() < MIN_PASSWORD_LEN {
+        Some("Le nouveau mot de passe doit faire au moins 8 caractères.")
+    } else if f.password != f.confirm {
+        Some("Les deux nouveaux mots de passe ne correspondent pas.")
+    } else {
+        None
+    };
+    if let Some(message) = problem {
+        return profile_page(&state, &user, StatusCode::BAD_REQUEST, Some(message.into()), None).await;
+    }
+    let new_hash = hash_password(f.password).await?;
+    sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(new_hash)
+        .bind(&user.id)
+        .execute(&state.db)
+        .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ? AND csrf_token != ?")
+        .bind(&user.id)
+        .bind(&user.csrf)
+        .execute(&state.db)
+        .await?;
+    profile_page(&state, &user, StatusCode::OK, None, Some("Mot de passe modifié. Vos autres appareils ont été déconnectés.".into())).await
+}
+
+/// `POST /profil/username` : change le nom de connexion (mot de passe actuel requis).
+/// La session reste ouverte : elle est liée au compte, pas au nom.
+pub async fn profile_username(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Form(f): Form<UsernameForm>,
+) -> AppResult<Response> {
+    user.check_csrf(&f.csrf)?;
+    let username = f.username.trim().to_string();
+    let taken: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE username = ? AND id != ?")
+        .bind(&username)
+        .bind(&user.id)
+        .fetch_optional(&state.db)
+        .await?;
+    let problem = if !current_password_ok(&state, &user, &f.current).await? {
+        Some("Le mot de passe actuel est incorrect.")
+    } else if let Some(e) = validate_username(&username) {
+        Some(e)
+    } else if taken.is_some() {
+        Some("Ce nom d'utilisateur est déjà pris.")
+    } else {
+        None
+    };
+    if let Some(message) = problem {
+        return profile_page(&state, &user, StatusCode::BAD_REQUEST, Some(message.into()), None).await;
+    }
+    sqlx::query("UPDATE users SET username = ? WHERE id = ?")
+        .bind(&username)
+        .bind(&user.id)
+        .execute(&state.db)
+        .await?;
+    // Le nom affiché vient de la session : on la relit pour la page suivante.
+    let mut renamed = user.clone();
+    renamed.username = username;
+    profile_page(&state, &renamed, StatusCode::OK, None, Some("Nom d'utilisateur modifié.".into())).await
+}
+
+/// `POST /profil/email` : change l'adresse de réinitialisation (mot de passe actuel requis).
+pub async fn profile_email(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Form(f): Form<EmailForm>,
+) -> AppResult<Response> {
+    user.check_csrf(&f.csrf)?;
+    let email = f.email.trim().to_lowercase();
+    let problem = if !current_password_ok(&state, &user, &f.current).await? {
+        Some("Le mot de passe actuel est incorrect.")
+    } else if !valid_email(&email) {
+        Some("Adresse e-mail invalide.")
+    } else if email_taken(&state, &email, Some(&user.id)).await? {
+        Some("Cette adresse e-mail est déjà utilisée par un autre compte.")
+    } else {
+        None
+    };
+    if let Some(message) = problem {
+        return profile_page(&state, &user, StatusCode::BAD_REQUEST, Some(message.into()), None).await;
+    }
+    sqlx::query("UPDATE users SET email = ? WHERE id = ?")
+        .bind(&email)
+        .bind(&user.id)
+        .execute(&state.db)
+        .await?;
+    profile_page(&state, &user, StatusCode::OK, None, Some("Adresse e-mail enregistrée.".into())).await
 }

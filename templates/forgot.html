@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Mot de passe oublié{% endblock %}
+{% block content %}
+<section class="auth">
+  <div class="auth-intro">
+    <p class="eyebrow">Récupération</p>
+    <h1 class="display">Mot de passe<br><em>oublié ?</em></h1>
+    <p class="muted">Indiquez l'adresse e-mail de votre compte. Vous recevrez un lien pour choisir un nouveau mot de passe.</p>
+  </div>
+  <div class="card">
+    <h2>Réinitialisation</h2>
+    {% if let Some(e) = error %}<p class="alert">{{ e }}</p>{% endif %}
+    {% if let Some(m) = message %}<p class="muted">{{ m }}</p>{% endif %}
+    {% if enabled %}
+    <form method="post" action="/mot-de-passe-oublie" class="stack">
+      <label>Adresse e-mail
+        <input type="email" name="email" required maxlength="254" autocomplete="email" autofocus>
+      </label>
+      <button type="submit" class="btn btn-block">Envoyer le lien</button>
+    </form>
+    {% endif %}
+    <p class="muted small"><a href="/login">Retour à la connexion</a></p>
+  </div>
+</section>
+{% endblock %}

@@ -256,6 +256,7 @@
     const entries = item.kind === "folder"
       ? [
           ["Ouvrir", () => openFolder({ id: item.id, name: item.name }, [...trail, { id: item.id, name: item.name }])],
+          ["Télécharger (ZIP)", () => downloadFolder(item)],
           ["Partager…", () => openShare(item)],
           ["Renommer", () => rename("folder", item.id, item.name)],
           ["Déplacer…", () => moveItem("folder", item.id, item.name)],
@@ -263,6 +264,7 @@
         ]
       : [
           ...(isImage(item) ? [["Aperçu", () => openPreview(item)]] : []),
+          ["Télécharger", () => downloadFile(item)],
           ["Historique", () => showHistory(item.id, item.name)],
           ["Ajouter une version", () => { current = { id: item.id, name: item.name }; $("version-input").click(); }],
           ["Partager…", () => openShare(item)],
@@ -1059,17 +1061,12 @@
   }
 
   async function download(v, name) {
-    const res = await api(`/api/drive/versions/${v.id}`, { raw: true });
-    if (!res.ok) throw new Error(`Téléchargement impossible (erreur ${res.status}).`);
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    const plain = C.plainSize(v.size);
-    const n = C.chunkCount(plain);
-    const parts = [];
-    for (let i = 0; i < n; i++) {
-      const slice = bytes.subarray(i * CT, Math.min(bytes.length, (i + 1) * CT));
-      parts.push(await key.decryptChunk(v.enc_index, i, i === n - 1, slice));
-    }
-    const url = URL.createObjectURL(new Blob(parts));
+    saveBlob(await plainBlob(v.id, v.size, v.enc_index), name);
+  }
+
+  // Enregistre un Blob sur le disque sous le nom donné.
+  function saveBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = name;
@@ -1077,6 +1074,24 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  // Télécharge la dernière version d'un fichier, déchiffrée.
+  async function downloadFile(item) {
+    const r = item.raw;
+    if (!r || !r.version) throw new Error("Ce fichier n'a encore aucune version complète.");
+    saveBlob(await plainBlob(r.version, r.size, r.enc_index), item.name);
+  }
+
+  // Télécharge un dossier entier (sous-dossiers compris) dans une archive ZIP.
+  async function downloadFolder(item) {
+    const files = await collectFiles(item, "");
+    if (files.length === 0) throw new Error("Ce dossier ne contient aucun fichier.");
+    const entries = [];
+    for (const f of files) {
+      entries.push({ path: f.path, blob: await plainBlob(f.vid, f.size, f.enc_index) });
+    }
+    saveBlob(await ShareZip.build(entries), `${item.name}.zip`);
   }
 
   // ---- Démarrage ----

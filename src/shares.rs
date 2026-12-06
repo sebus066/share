@@ -20,7 +20,7 @@ use crate::{
     error::{ApiResult, AppError, AppResult},
     ratelimit::{UNLOCK_PER_IP, UNLOCK_PER_SHARE, blocked_message},
     util::{content_disposition, format_date, format_size, hash_password, now, is_b64url, opt_text, random_id, sanitize_filename, verify_password},
-    views::{DashboardPage, FileRow, MessagePage, Nav, NewPage, PasswordPage, PublicEnc, PublicPage, PublicShare, ShareRow, render, render_with_status},
+    views::{DashboardPage, FileRow, HomePage, MessagePage, Nav, NewPage, PasswordPage, PublicEnc, PublicPage, PublicShare, ShareRow, render, render_with_status},
 };
 
 const MAX_FILES_PER_SHARE: i64 = 1000;
@@ -142,6 +142,12 @@ struct DashRow {
     enc_key_mode: Option<String>,
 }
 
+/// `GET /` : tableau de bord après connexion.
+pub async fn home(AuthUser(user): AuthUser) -> Response {
+    render(&HomePage { nav: Nav::from(&user) })
+}
+
+/// `GET /partages` : la liste des partages de l'utilisateur.
 pub async fn dashboard(State(state): State<AppState>, AuthUser(user): AuthUser) -> AppResult<Response> {
     let rows = sqlx::query_as::<_, DashRow>(
         "SELECT s.id, s.name, s.password_hash, s.max_downloads, s.download_count, s.expires_at, s.created_at,
@@ -200,7 +206,7 @@ pub async fn delete_share(
     user.check_csrf(&f.csrf)?;
     let share = owned_share(&state, &user, &id).await?;
     delete_shares(&state, &[share.id]).await?;
-    Ok(Redirect::to("/"))
+    Ok(Redirect::to("/partages"))
 }
 
 // ---- Upload API (used by static/upload.js) ----

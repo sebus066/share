@@ -14,6 +14,9 @@
       <label>Nom d'utilisateur
         <input name="username" value="{{ username }}" required maxlength="64" autocomplete="username" autofocus>
       </label>
+      <label>Adresse e-mail <span class="muted">(pour réinitialiser le mot de passe)</span>
+        <input type="email" name="email" required maxlength="254" autocomplete="email">
+      </label>
       <label>Mot de passe <span class="muted">(8 caractères minimum)</span>
         <input type="password" name="password" required minlength="8" autocomplete="new-password">
       </label>

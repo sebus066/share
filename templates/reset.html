@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Nouveau mot de passe{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <p class="eyebrow">Récupération</p>
+  <h1>Nouveau mot de passe</h1>
+  {% if done %}
+    <p class="muted">Votre mot de passe a été modifié. Connectez-vous avec le nouveau.</p>
+    <p><a class="btn" href="/login">Se connecter</a></p>
+  {% else if invalid %}
+    <p class="alert">Ce lien est invalide, expiré ou déjà utilisé.</p>
+    <p><a href="/mot-de-passe-oublie">Demander un nouveau lien</a></p>
+  {% else %}
+    {% if let Some(e) = error %}<p class="alert">{{ e }}</p>{% endif %}
+    <form method="post" action="/reinitialiser" class="stack">
+      <input type="hidden" name="token" value="{{ token }}">
+      <label>Nouveau mot de passe (8 caractères minimum)
+        <input type="password" name="password" minlength="8" required autocomplete="new-password" autofocus>
+      </label>
+      <label>Confirmer le nouveau mot de passe
+        <input type="password" name="confirm" minlength="8" required autocomplete="new-password">
+      </label>
+      <button type="submit" class="btn">Enregistrer</button>
+    </form>
+    <p class="muted small">La phrase secrète du cloud n'est pas modifiée : elle reste nécessaire pour ouvrir vos fichiers.</p>
+  {% endif %}
+</section>
+{% endblock %}

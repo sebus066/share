@@ -95,6 +95,12 @@ pub struct DrivePage {
 }
 
 #[derive(Template)]
+#[template(path = "home.html")]
+pub struct HomePage {
+    pub nav: Nav,
+}
+
+#[derive(Template)]
 #[template(path = "dashboard.html")]
 pub struct DashboardPage {
     pub nav: Nav,
@@ -172,6 +178,8 @@ pub struct PasswordPage {
 pub struct UserRow {
     pub id: String,
     pub username: String,
+    /// Recovery address (empty when not set).
+    pub email: String,
     pub is_admin: bool,
     pub is_me: bool,
     pub shares: i64,
@@ -200,9 +208,45 @@ pub struct AdminShareRow {
 }
 
 #[derive(Template)]
+#[template(path = "profile.html")]
+pub struct ProfilePage {
+    pub nav: Nav,
+    pub username: String,
+    pub is_admin: bool,
+    /// Recovery address (empty when not set yet).
+    pub email: String,
+    pub error: Option<String>,
+    /// Confirmation after a successful change.
+    pub notice: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "forgot.html")]
+pub struct ForgotPage {
+    pub nav: Nav,
+    /// Whether the server can send e-mails.
+    pub enabled: bool,
+    pub message: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "reset.html")]
+pub struct ResetPage {
+    pub nav: Nav,
+    /// Token to resend with the new password.
+    pub token: String,
+    /// The link is unknown, used or expired.
+    pub invalid: bool,
+    pub done: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Template)]
 #[template(path = "admin.html")]
 pub struct AdminPage {
     pub nav: Nav,
+    pub update: crate::maintenance::UpdateInfo,
     pub users: Vec<UserRow>,
     pub all_shares: Vec<AdminShareRow>,
     pub error: Option<String>,

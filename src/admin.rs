@@ -8,10 +8,10 @@ use serde::Deserialize;
 
 use crate::{
     AppState,
-    auth::{AdminUser, CsrfForm, User, create_user as insert_user, validate_credentials},
+    auth::{AdminUser, CsrfForm, MIN_PASSWORD_LEN, User, create_user as insert_user, email_taken, valid_email, validate_credentials},
     error::{AppError, AppResult},
     shares::delete_shares,
-    util::{format_date, format_size, now},
+    util::{format_date, format_size, hash_password, now},
     views::{AdminPage, AdminShareRow, Nav, UserRow, render_with_status},
 };
 
@@ -32,22 +32,23 @@ struct AdminShareDb {
 }
 
 async fn page_with(state: &AppState, me: &User, status: StatusCode, error: Option<String>) -> AppResult<Response> {
-    let rows: Vec<(String, String, bool, i64, i64, i64, i64, Option<i64>)> = sqlx::query_as(
+    let rows: Vec<(String, String, bool, i64, i64, i64, i64, Option<i64>, Option<String>)> = sqlx::query_as(
         "SELECT u.id, u.username, u.is_admin, u.created_at,
                 (SELECT COUNT(*) FROM shares s WHERE s.owner_id = u.id AND s.completed = 1),
                 (SELECT COALESCE(SUM(f.size), 0) FROM files f JOIN shares s ON s.id = f.share_id WHERE s.owner_id = u.id),
                 (SELECT COALESCE(SUM(v.size), 0) FROM drive_versions v JOIN drive_files d ON d.id = v.file_id WHERE d.owner_id = u.id),
-                u.quota_bytes
+                u.quota_bytes, u.email
          FROM users u ORDER BY u.created_at",
     )
     .fetch_all(&state.db)
     .await?;
     let users = rows
         .into_iter()
-        .map(|(id, username, is_admin, created, shares, bytes, cloud, quota)| UserRow {
+        .map(|(id, username, is_admin, created, shares, bytes, cloud, quota, email)| UserRow {
             is_me: id == me.id,
             id,
             username,
+            email: email.unwrap_or_default(),
             is_admin,
             shares,
             size: format_size(bytes + cloud),
@@ -102,7 +103,14 @@ async fn page_with(state: &AppState, me: &User, status: StatusCode, error: Optio
 
     Ok(render_with_status(
         status,
-        &AdminPage { nav: Nav::from(me), users, all_shares, error, disk: crate::disk::info(state).await? },
+        &AdminPage {
+            nav: Nav::from(me),
+            update: crate::maintenance::update_info(state).await,
+            users,
+            all_shares,
+            error,
+            disk: crate::disk::info(state).await?,
+        },
     ))
 }
 
@@ -133,6 +141,7 @@ pub async fn page(State(state): State<AppState>, AdminUser(me): AdminUser) -> Ap
 #[derive(Deserialize)]
 pub struct NewUserForm {
     username: String,
+    email: String,
     password: String,
     is_admin: Option<String>,
     #[serde(rename = "_csrf", default)]
@@ -146,10 +155,17 @@ pub async fn create_user(
 ) -> AppResult<Response> {
     me.check_csrf(&f.csrf)?;
     let username = f.username.trim().to_string();
+    let email = f.email.trim().to_lowercase();
     if let Some(e) = validate_credentials(&username, &f.password) {
         return page_with(&state, &me, StatusCode::BAD_REQUEST, Some(e.into())).await;
     }
-    if insert_user(&state, &username, f.password, f.is_admin.is_some()).await?.is_none() {
+    if !valid_email(&email) {
+        return page_with(&state, &me, StatusCode::BAD_REQUEST, Some("Adresse e-mail invalide.".into())).await;
+    }
+    if email_taken(&state, &email, None).await? {
+        return page_with(&state, &me, StatusCode::BAD_REQUEST, Some("Cette adresse e-mail est déjà utilisée.".into())).await;
+    }
+    if insert_user(&state, &username, &email, f.password, f.is_admin.is_some()).await?.is_none() {
         return page_with(&state, &me, StatusCode::BAD_REQUEST, Some("Ce nom d'utilisateur est déjà pris.".into())).await;
     }
     Ok(Redirect::to("/admin").into_response())
@@ -207,6 +223,84 @@ pub async fn set_quota(
     };
     let res = sqlx::query("UPDATE users SET quota_bytes = ? WHERE id = ?")
         .bind(quota)
+        .bind(&uid)
+        .execute(&state.db)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(Redirect::to("/admin#utilisateurs").into_response())
+}
+
+#[derive(Deserialize)]
+pub struct PasswordResetForm {
+    #[serde(rename = "_csrf", default)]
+    csrf: String,
+    password: String,
+    confirm: String,
+}
+
+/// `POST /admin/users/{uid}/password` : sets a new password for a user, without
+/// the current one. Their other sessions are signed out (yours too, if it is
+/// your own account, except this one).
+pub async fn reset_password(
+    State(state): State<AppState>,
+    AdminUser(me): AdminUser,
+    Path(uid): Path<String>,
+    Form(f): Form<PasswordResetForm>,
+) -> AppResult<Response> {
+    me.check_csrf(&f.csrf)?;
+    if f.password.chars().count() < MIN_PASSWORD_LEN {
+        return Err(AppError::BadRequest("Le mot de passe doit faire au moins 8 caractères.".into()));
+    }
+    if f.password != f.confirm {
+        return Err(AppError::BadRequest("Les deux mots de passe ne correspondent pas.".into()));
+    }
+    let hash = hash_password(f.password).await?;
+    let res = sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(hash)
+        .bind(&uid)
+        .execute(&state.db)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    sqlx::query("DELETE FROM sessions WHERE user_id = ? AND csrf_token != ?")
+        .bind(&uid)
+        .bind(&me.csrf)
+        .execute(&state.db)
+        .await?;
+    Ok(Redirect::to("/admin#utilisateurs").into_response())
+}
+
+#[derive(Deserialize)]
+pub struct EmailChangeForm {
+    #[serde(rename = "_csrf", default)]
+    csrf: String,
+    /// Vide = pas d'adresse (la réinitialisation par e-mail ne sera pas possible).
+    email: String,
+}
+
+/// `POST /admin/users/{uid}/email` : définit l'adresse de réinitialisation d'un compte.
+pub async fn set_email(
+    State(state): State<AppState>,
+    AdminUser(me): AdminUser,
+    Path(uid): Path<String>,
+    Form(f): Form<EmailChangeForm>,
+) -> AppResult<Response> {
+    me.check_csrf(&f.csrf)?;
+    let email = f.email.trim().to_lowercase();
+    let value = if email.is_empty() {
+        None
+    } else if !valid_email(&email) {
+        return Err(AppError::BadRequest("Adresse e-mail invalide.".into()));
+    } else if email_taken(&state, &email, Some(&uid)).await? {
+        return Err(AppError::BadRequest("Cette adresse e-mail est déjà utilisée par un autre compte.".into()));
+    } else {
+        Some(email)
+    };
+    let res = sqlx::query("UPDATE users SET email = ? WHERE id = ?")
+        .bind(value)
         .bind(&uid)
         .execute(&state.db)
         .await?;

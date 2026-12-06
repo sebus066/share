@@ -1,0 +1,11 @@
+# Vérifie chaque minute s'il y a une demande de mise à jour.
+[Unit]
+Description=Vérifie toutes les minutes une demande de mise à jour de share
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+Unit=share-update.service
+
+[Install]
+WantedBy=timers.target

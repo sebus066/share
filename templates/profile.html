@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Mon profil{% endblock %}
+{% block content %}
+<div class="page-head"><div><p class="eyebrow">Compte</p><h1>Mon profil</h1></div></div>
+<section class="card narrow">
+  <p>Identifiant : <strong>{{ username }}</strong>{% if is_admin %} · administrateur{% endif %}</p>
+  {% if email.is_empty() %}
+  <p class="alert">Aucune adresse e-mail : vous ne pourrez pas réinitialiser votre mot de passe si vous l'oubliez.</p>
+  {% else %}
+  <p class="muted">Adresse de récupération : {{ email }}</p>
+  {% endif %}
+  {% if let Some(n) = notice %}<p class="muted">{{ n }}</p>{% endif %}
+  {% if let Some(e) = error %}<p class="alert">{{ e }}</p>{% endif %}
+
+  <h2>Nom d'utilisateur</h2>
+  <form method="post" action="/profil/username" class="stack">
+    <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
+    <label>Nouveau nom d'utilisateur
+      <input name="username" value="{{ username }}" required maxlength="64" autocomplete="username">
+    </label>
+    <label>Mot de passe actuel
+      <input type="password" name="current" required autocomplete="current-password">
+    </label>
+    <button type="submit" class="btn">Enregistrer le nom</button>
+  </form>
+
+  <h2>Adresse e-mail</h2>
+  <form method="post" action="/profil/email" class="stack">
+    <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
+    <label>Adresse e-mail
+      <input type="email" name="email" value="{{ email }}" required maxlength="254" autocomplete="email">
+    </label>
+    <label>Mot de passe actuel
+      <input type="password" name="current" required autocomplete="current-password">
+    </label>
+    <button type="submit" class="btn">Enregistrer l'adresse</button>
+  </form>
+
+  <h2>Changer le mot de passe</h2>
+  <form method="post" action="/profil/password" class="stack">
+    <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
+    <label>Mot de passe actuel
+      <input type="password" name="current" required autocomplete="current-password">
+    </label>
+    <label>Nouveau mot de passe (8 caractères minimum)
+      <input type="password" name="password" minlength="8" required autocomplete="new-password">
+    </label>
+    <label>Confirmer le nouveau mot de passe
+      <input type="password" name="confirm" minlength="8" required autocomplete="new-password">
+    </label>
+    <button type="submit" class="btn">Enregistrer</button>
+  </form>
+  <p class="muted small">Ce mot de passe ouvre votre compte. Il ne change pas la phrase secrète du cloud, qui chiffre vos fichiers : gardez-la précieusement.</p>
+</section>
+{% endblock %}
