@@ -82,6 +82,7 @@
 | **Message au destinataire** | Un titre et un mot affichés sur la page de téléchargement |
 | **Envoi résistant** | Morceaux de 8 Mo, nouvelles tentatives et reprise automatiques |
 | **Multi-utilisateur** | Le premier compte est administrateur et crée les suivants |
+| **Confidentialité entre utilisateurs** | L'administrateur voit la liste de tous les partages (propriétaire, taille, état) pour faire le ménage, mais jamais leurs liens ni les noms des fichiers : il ne peut ni les ouvrir ni les télécharger |
 | **Espace disque surveillé** | Place restante affichée et mise à jour en continu ; un fichier trop gros pour le disque est refusé avant l'envoi |
 | **Ménage automatique** | Partages expirés, épuisés ou abandonnés supprimés du disque, ainsi que tout fichier qui n'appartient plus à aucun partage |
 | **Liens propres** | Adresse réelle de la machine, ou votre domaine via `SHARE_BASE_URL` |
@@ -822,7 +823,7 @@ Structure du code :
 - `src/shares.rs` : partages, envoi par morceaux, téléchargement, nettoyage
 - `static/crypto.js` : chiffrement de bout en bout (AES-GCM, ChaCha20-Poly1305, PBKDF2)
 - `static/upload.js` et `static/download.js` : envoi chiffré, déchiffrement côté destinataire
-- `src/admin.rs` : gestion des utilisateurs
+- `src/admin.rs` : gestion des utilisateurs et nettoyage des partages (sans accès à leur contenu)
 - `src/views.rs` et `templates/` : pages HTML (Askama)
 - `static/` : CSS, JavaScript, logo
 - `migrations/` : schéma SQLite

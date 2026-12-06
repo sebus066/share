@@ -5,13 +5,14 @@
 {% include "disk.html" %}
 <div class="table-wrap card flush">
 <table>
-  <thead><tr><th>Nom</th><th>Rôle</th><th>Partages</th><th>Créé le</th><th></th></tr></thead>
+  <thead><tr><th>Nom</th><th>Rôle</th><th>Partages</th><th>Espace utilisé</th><th>Créé le</th><th></th></tr></thead>
   <tbody>
   {% for u in users %}
     <tr>
       <td>{{ u.username }}{% if u.is_me %} <span class="muted small">(vous)</span>{% endif %}</td>
       <td>{% if u.is_admin %}Administrateur{% else %}Utilisateur{% endif %}</td>
       <td>{{ u.shares }}</td>
+      <td class="mono">{{ u.size }}</td>
       <td>{{ u.created }}</td>
       <td class="actions">
         {% if !u.is_me %}
@@ -26,6 +27,44 @@
   </tbody>
 </table>
 </div>
+
+<section class="admin-shares" id="partages">
+  <div class="page-head tight-top">
+    <div>
+      <p class="eyebrow">{{ all_shares.len() }} partage{% if all_shares.len() > 1 %}s{% endif %} · du plus volumineux au plus petit</p>
+      <h2>Partages de tous les utilisateurs</h2>
+    </div>
+  </div>
+  <p class="privacy-note"><span class="lock" aria-hidden="true"></span>Confidentialité : cette liste sert au nettoyage. Elle ne donne ni les liens, ni les noms des fichiers, et ne permet pas de les ouvrir ou de les télécharger.</p>
+  {% if all_shares.is_empty() %}
+  <p class="muted">Aucun partage pour l'instant.</p>
+  {% else %}
+  <div class="table-wrap card flush">
+  <table>
+    <thead><tr><th>Utilisateur</th><th>Partage</th><th>Contenu</th><th>Téléchargés</th><th>Créé le</th><th>Expire</th><th>État</th><th></th></tr></thead>
+    <tbody>
+    {% for s in all_shares %}
+      <tr{% if !s.active %} class="row-off"{% endif %}>
+        <td>{{ s.owner }}</td>
+        <td>{{ s.title }}{% if s.encrypted %} <span class="tag tag-enc"><span class="lock" aria-hidden="true"></span>chiffré</span>{% endif %}{% if s.protected %} <span class="tag">mot de passe</span>{% endif %}</td>
+        <td class="mono">{{ s.files }} fich. · {{ s.size }}</td>
+        <td class="mono">{{ s.downloads }}</td>
+        <td>{{ s.created }}</td>
+        <td>{{ s.expires }}</td>
+        <td><span class="tag{% if !s.active %} tag-off{% endif %}">{{ s.state }}</span></td>
+        <td class="actions">
+          <form method="post" action="/admin/shares/{{ s.key }}/delete" class="inline" data-confirm="Supprimer ce partage de {{ s.owner }} et ses fichiers ? Cette action est définitive.">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
+            <button type="submit" class="btn btn-small btn-danger">Supprimer</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</section>
 
 <section class="card narrow-left">
   <h2>Ajouter un utilisateur</h2>

@@ -84,10 +84,12 @@ async fn load_share(state: &AppState, id: &str) -> AppResult<Option<Share>> {
     .await?)
 }
 
-/// The share, if it exists and belongs to `user` (admins may manage any share).
+/// The share, if it exists and belongs to `user`. Administrators get no
+/// exception: they clean up other users' shares from the admin page, which
+/// never reveals a share's link (see `admin::delete_share`).
 async fn owned_share(state: &AppState, user: &User, id: &str) -> AppResult<Share> {
     match load_share(state, id).await? {
-        Some(s) if s.owner_id == user.id || user.is_admin => Ok(s),
+        Some(s) if s.owner_id == user.id => Ok(s),
         Some(_) => Err(AppError::Forbidden),
         None => Err(AppError::NotFound),
     }

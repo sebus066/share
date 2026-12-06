@@ -169,7 +169,26 @@ pub struct UserRow {
     pub is_admin: bool,
     pub is_me: bool,
     pub shares: i64,
+    /// Disk space taken by the user's shares.
+    pub size: String,
     pub created: String,
+}
+
+/// A share as the administrator sees it: enough to clean up, nothing to open.
+pub struct AdminShareRow {
+    /// Internal row number, used to delete (not the share id, which is the link).
+    pub key: i64,
+    pub owner: String,
+    pub title: String,
+    pub files: i64,
+    pub size: String,
+    pub downloads: String,
+    pub created: String,
+    pub expires: String,
+    pub encrypted: bool,
+    pub protected: bool,
+    pub active: bool,
+    pub state: &'static str,
 }
 
 #[derive(Template)]
@@ -177,6 +196,7 @@ pub struct UserRow {
 pub struct AdminPage {
     pub nav: Nav,
     pub users: Vec<UserRow>,
+    pub all_shares: Vec<AdminShareRow>,
     pub error: Option<String>,
     pub disk: Option<DiskInfo>,
 }

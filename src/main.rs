@@ -183,6 +183,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin", get(admin::page))
         .route("/admin/users", post(admin::create_user))
         .route("/admin/users/{uid}/delete", post(admin::delete_user))
+        .route("/admin/shares/{key}/delete", post(admin::delete_share))
         .route("/static/app.css", get(|| static_file("text/css", include_str!("../static/app.css"))))
         .route("/static/app.js", get(|| static_file("text/javascript", include_str!("../static/app.js"))))
         .route("/static/upload.js", get(|| static_file("text/javascript", include_str!("../static/upload.js"))))

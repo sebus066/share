@@ -11,30 +11,116 @@ use crate::{
     auth::{AdminUser, CsrfForm, User, create_user as insert_user, validate_credentials},
     error::{AppError, AppResult},
     shares::delete_shares,
-    util::format_date,
-    views::{AdminPage, Nav, UserRow, render_with_status},
+    util::{format_date, format_size, now},
+    views::{AdminPage, AdminShareRow, Nav, UserRow, render_with_status},
 };
 
+#[derive(sqlx::FromRow)]
+struct AdminShareDb {
+    rowid: i64,
+    owner: String,
+    name: Option<String>,
+    encrypted: bool,
+    protected: bool,
+    completed: bool,
+    max_downloads: Option<i64>,
+    download_count: i64,
+    expires_at: Option<i64>,
+    created_at: i64,
+    file_count: i64,
+    total_size: i64,
+}
+
 async fn page_with(state: &AppState, me: &User, status: StatusCode, error: Option<String>) -> AppResult<Response> {
-    let rows: Vec<(String, String, bool, i64, i64)> = sqlx::query_as(
+    let rows: Vec<(String, String, bool, i64, i64, i64)> = sqlx::query_as(
         "SELECT u.id, u.username, u.is_admin, u.created_at,
-                (SELECT COUNT(*) FROM shares s WHERE s.owner_id = u.id AND s.completed = 1)
+                (SELECT COUNT(*) FROM shares s WHERE s.owner_id = u.id AND s.completed = 1),
+                (SELECT COALESCE(SUM(f.size), 0) FROM files f JOIN shares s ON s.id = f.share_id WHERE s.owner_id = u.id)
          FROM users u ORDER BY u.created_at",
     )
     .fetch_all(&state.db)
     .await?;
     let users = rows
         .into_iter()
-        .map(|(id, username, is_admin, created, shares)| UserRow {
+        .map(|(id, username, is_admin, created, shares, bytes)| UserRow {
             is_me: id == me.id,
             id,
             username,
             is_admin,
             shares,
+            size: format_size(bytes),
             created: format_date(created),
         })
         .collect();
-    Ok(render_with_status(status, &AdminPage { nav: Nav::from(me), users, error, disk: crate::disk::info(state).await? }))
+
+    // Every user's shares, for cleaning up. Deliberately without the share id:
+    // it is the secret part of the link, and file names are left out too.
+    let share_rows = sqlx::query_as::<_, AdminShareDb>(
+        "SELECT s.rowid AS rowid, u.username AS owner, s.name, s.enc_algo IS NOT NULL AS encrypted,
+                s.password_hash IS NOT NULL AS protected, s.completed, s.max_downloads, s.download_count,
+                s.expires_at, s.created_at, COUNT(f.id) AS file_count, COALESCE(SUM(f.size), 0) AS total_size
+         FROM shares s JOIN users u ON u.id = s.owner_id LEFT JOIN files f ON f.share_id = s.id
+         GROUP BY s.id ORDER BY total_size DESC, s.created_at",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let t = now();
+    let all_shares = share_rows
+        .into_iter()
+        .map(|r| {
+            let state_label = if !r.completed {
+                "envoi en cours"
+            } else if r.expires_at.is_some_and(|e| e <= t) {
+                "expiré"
+            } else if r.max_downloads.is_some_and(|m| r.download_count >= m) {
+                "épuisé"
+            } else {
+                "actif"
+            };
+            AdminShareRow {
+                key: r.rowid,
+                owner: r.owner,
+                title: r.name.unwrap_or_else(|| "Sans nom".into()),
+                files: r.file_count,
+                size: format_size(r.total_size),
+                downloads: match r.max_downloads {
+                    Some(m) => format!("{} / {}", r.download_count, m),
+                    None => r.download_count.to_string(),
+                },
+                created: format_date(r.created_at),
+                expires: r.expires_at.map(format_date).unwrap_or_else(|| "Jamais".into()),
+                encrypted: r.encrypted,
+                protected: r.protected,
+                active: state_label == "actif",
+                state: state_label,
+            }
+        })
+        .collect();
+
+    Ok(render_with_status(
+        status,
+        &AdminPage { nav: Nav::from(me), users, all_shares, error, disk: crate::disk::info(state).await? },
+    ))
+}
+
+/// Deletes any user's share from the admin page. The share is designated by
+/// an internal row number, never by its id, so the page cannot be used to
+/// open or download other users' files.
+pub async fn delete_share(
+    State(state): State<AppState>,
+    AdminUser(me): AdminUser,
+    Path(key): Path<i64>,
+    Form(f): Form<CsrfForm>,
+) -> AppResult<Response> {
+    me.check_csrf(&f.csrf)?;
+    let id: String = sqlx::query_scalar("SELECT id FROM shares WHERE rowid = ?")
+        .bind(key)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    delete_shares(&state, &[id]).await?;
+    tracing::info!("partage supprimé par l'administrateur {}", me.username);
+    Ok(Redirect::to("/admin#partages").into_response())
 }
 
 pub async fn page(State(state): State<AppState>, AdminUser(me): AdminUser) -> AppResult<Response> {

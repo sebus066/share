@@ -435,6 +435,15 @@ td.actions { text-align: right; white-space: nowrap; }
   font-weight: 600;
 }
 
+/* ---- Admin: everyone's shares ---- */
+
+.admin-shares { margin: 2.25rem 0; }
+.page-head.tight-top { margin-bottom: .5rem; }
+.page-head.tight-top h2 { margin: .2rem 0 0; }
+.privacy-note { display: flex; align-items: baseline; font-size: .88rem; color: var(--ink-soft); margin: 0 0 1rem; max-width: 46rem; }
+.privacy-note .lock { color: var(--accent); flex: none; }
+tr.row-off td { color: var(--ink-soft); }
+
 /* ---- Disk space ---- */
 
 .disk {
