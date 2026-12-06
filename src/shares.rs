@@ -24,6 +24,8 @@ use crate::{
 };
 
 const MAX_FILES_PER_SHARE: i64 = 1000;
+/// Position of a file in a copy made from the cloud (no count limit there).
+const MAX_DRIVE_INDEX: i64 = 0xFFFF_FFFE;
 const MAX_EXPIRY_SECS: i64 = 10 * 365 * 86_400;
 const ACCESS_HOURS: i64 = 24;
 /// Shares never completed (abandoned uploads) are removed after this long.
@@ -44,6 +46,8 @@ struct Share {
     enc_key_mode: Option<String>,
     enc_salt: Option<String>,
     enc_check: Option<String>,
+    restricted: bool,
+    from_drive: bool,
 }
 
 /// Encryption algorithms the browser may use, with their display names.
@@ -76,7 +80,7 @@ impl Share {
 async fn load_share(state: &AppState, id: &str) -> AppResult<Option<Share>> {
     Ok(sqlx::query_as::<_, Share>(
         "SELECT id, owner_id, name, description, password_hash, max_downloads, download_count, expires_at, completed,
-                enc_algo, enc_key_mode, enc_salt, enc_check
+                enc_algo, enc_key_mode, enc_salt, enc_check, restricted, from_drive
          FROM shares WHERE id = ?",
     )
     .bind(id)
@@ -211,6 +215,12 @@ pub struct CreateShare {
     expires_in: Option<i64>,
     /// Present when the browser encrypts the files (end-to-end).
     encryption: Option<EncryptionReq>,
+    /// Only the listed recipients can open the share (end-to-end, from the cloud).
+    #[serde(default)]
+    restricted: bool,
+    /// Copy made from the personal cloud: exempt from the share size and file-count limits.
+    #[serde(default)]
+    from_drive: bool,
 }
 
 #[derive(Deserialize)]
@@ -251,6 +261,15 @@ pub async fn api_create(
     user.check_csrf_header(&headers)?;
     let name = opt_text(req.name, 200)?;
     let enc = req.encryption.map(validate_encryption).transpose()?;
+    if req.from_drive && enc.is_none() {
+        return Err(AppError::BadRequest("Une copie du cloud doit être chiffrée.".into()).into());
+    }
+    if req.restricted
+        && (enc.as_ref().is_none_or(|e| e.1 != "link")
+            || req.password.as_deref().is_some_and(|p| !p.is_empty()))
+    {
+        return Err(AppError::BadRequest("Un partage réservé aux destinataires doit être chiffré (mode lien) et sans mot de passe.".into()).into());
+    }
     // An encrypted share's message is ciphertext from the browser.
     let description = match &enc {
         Some(_) => match req.description.filter(|d| !d.is_empty()) {
@@ -286,8 +305,8 @@ pub async fn api_create(
     };
     sqlx::query(
         "INSERT INTO shares (id, owner_id, name, description, password_hash, max_downloads, expires_at, created_at,
-                             enc_algo, enc_key_mode, enc_salt, enc_check)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                             enc_algo, enc_key_mode, enc_salt, enc_check, restricted, from_drive)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&user.id)
@@ -301,6 +320,8 @@ pub async fn api_create(
     .bind(enc_key_mode)
     .bind(enc_salt)
     .bind(enc_check)
+    .bind(req.restricted)
+    .bind(req.from_drive)
     .execute(&state.db)
     .await?;
     tokio::fs::create_dir_all(share_dir(&state, &id)).await?;
@@ -335,7 +356,8 @@ pub async fn api_add_file(
     let share = draft_share(&state, &user, &id).await?;
     // Encrypted shares get the name as ciphertext, only the browser can read it.
     let (name, enc_index) = if share.enc_algo.is_some() {
-        let index = req.index.filter(|i| (0..MAX_FILES_PER_SHARE).contains(i));
+        let max_index = if share.from_drive { MAX_DRIVE_INDEX } else { MAX_FILES_PER_SHARE };
+        let index = req.index.filter(|i| (0..max_index).contains(i));
         match index {
             Some(i) if is_b64url(&req.name, 1500) => (req.name, Some(i)),
             _ => return Err(AppError::BadRequest("Fichier chiffré invalide.".into()).into()),
@@ -362,10 +384,10 @@ pub async fn api_add_file(
             return Err(AppError::BadRequest("Index de fichier déjà utilisé.".into()).into());
         }
     }
-    if count >= MAX_FILES_PER_SHARE {
+    if !share.from_drive && count >= MAX_FILES_PER_SHARE {
         return Err(AppError::BadRequest(format!("{MAX_FILES_PER_SHARE} fichiers maximum par partage.")).into());
     }
-    if let Some(max) = state.cfg.max_share_bytes
+    if let Some(max) = state.cfg.max_share_bytes.filter(|_| !share.from_drive)
         && (total + req.size) as u64 > max
     {
         return Err(AppError::BadRequest(format!(
@@ -519,6 +541,19 @@ fn unavailable() -> Response {
 
 /// Whether this visitor may see the files: no password, owner, or a valid unlock cookie.
 async fn has_access(state: &AppState, share: &Share, user: &Option<User>, jar: &CookieJar) -> AppResult<bool> {
+    if share.restricted {
+        let Some(u) = user else { return Ok(false) };
+        if u.id == share.owner_id {
+            return Ok(true);
+        }
+        let found: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM share_recipients WHERE share_id = ? AND user_id = ?")
+                .bind(&share.id)
+                .bind(&u.id)
+                .fetch_optional(&state.db)
+                .await?;
+        return Ok(found.is_some());
+    }
     if share.password_hash.is_none() || user.as_ref().is_some_and(|u| u.id == share.owner_id) {
         return Ok(true);
     }
@@ -545,6 +580,13 @@ pub async fn public_page(
     let Some(share) = load_share(&state, &id).await?.filter(Share::is_available) else {
         return Ok(unavailable());
     };
+    if share.restricted && !has_access(&state, &share, &user, &jar).await? {
+        return Ok(render(&MessagePage {
+            nav,
+            title: share.title(),
+            message: "Partage réservé : seules les personnes invitées peuvent l'ouvrir.".into(),
+        }));
+    }
     if !has_access(&state, &share, &user, &jar).await? {
         return Ok(render(&PasswordPage { nav, title: share.title(), id: share.id, error: None }));
     }

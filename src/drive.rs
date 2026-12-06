@@ -134,15 +134,17 @@ async fn check_room(state: &AppState, user: &User, size: i64) -> AppResult<()> {
 
 /// `GET /api/drive/keys` : the wrapped key material, or `configured: false`.
 pub async fn api_keys_get(State(state): State<AppState>, AuthUser(user): AuthUser) -> ApiResult<Json<Value>> {
-    let row: Option<(String, String, String, String, String, String)> = sqlx::query_as(
-        "SELECT algo, salt, check_value, wrapped_key, recovery_salt, recovery_wrapped FROM drive_keys WHERE user_id = ?",
+    type Row = (String, String, String, String, String, String, Option<String>, Option<String>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT algo, salt, check_value, wrapped_key, recovery_salt, recovery_wrapped, pub_key, priv_wrapped
+         FROM drive_keys WHERE user_id = ?",
     )
     .bind(&user.id)
     .fetch_optional(&state.db)
     .await?;
     Ok(Json(match row {
         None => json!({ "configured": false }),
-        Some((algo, salt, check, wrapped, recovery_salt, recovery_wrapped)) => json!({
+        Some((algo, salt, check, wrapped, recovery_salt, recovery_wrapped, pub_key, priv_wrapped)) => json!({
             "configured": true,
             "algo": algo,
             "salt": salt,
@@ -150,6 +152,8 @@ pub async fn api_keys_get(State(state): State<AppState>, AuthUser(user): AuthUse
             "wrapped_key": wrapped,
             "recovery_salt": recovery_salt,
             "recovery_wrapped": recovery_wrapped,
+            "pub_key": pub_key,
+            "priv_wrapped": priv_wrapped,
         }),
     }))
 }
@@ -760,4 +764,169 @@ pub async fn api_passphrase_change(
         return Err(bad("Configurez d'abord le cloud.").into());
     }
     Ok(Json(json!({ "ok": true })))
+}
+
+// ---- Partage avec d'autres comptes ----
+//
+// Chaque compte a une paire de clés ECDH (P-256). La clé publique est visible
+// des comptes connectés ; la clé privée n'est stockée que scellée avec la clé
+// du cloud. Pour partager, le navigateur de l'expéditeur enveloppe la clé du
+// partage pour chaque destinataire, avec un secret ECDH partagé.
+
+#[derive(Deserialize)]
+pub struct KeyPairSetup {
+    pub_key: String,
+    priv_wrapped: String,
+}
+
+/// `POST /api/drive/keypair` : created once, when the cloud is first used for sharing.
+pub async fn api_keypair_create(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    headers: HeaderMap,
+    Json(req): Json<KeyPairSetup>,
+) -> ApiResult<Json<Value>> {
+    user.check_csrf_header(&headers)?;
+    if !is_b64url(&req.pub_key, MAX_BLOB) || !is_b64url(&req.priv_wrapped, MAX_BLOB) {
+        return Err(bad("Clé de partage invalide.").into());
+    }
+    let res = sqlx::query("UPDATE drive_keys SET pub_key = ?, priv_wrapped = ? WHERE user_id = ? AND pub_key IS NULL")
+        .bind(&req.pub_key)
+        .bind(&req.priv_wrapped)
+        .bind(&user.id)
+        .execute(&state.db)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(bad("Clé de partage déjà créée ou cloud non configuré.").into());
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// `GET /api/drive/users/{username}/pubkey` : the public key of an account that
+/// has enabled sharing. Only signed-in users can ask.
+pub async fn api_pubkey(
+    State(state): State<AppState>,
+    AuthUser(_): AuthUser,
+    Path(username): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let row: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT u.username, k.pub_key FROM users u
+         JOIN drive_keys k ON k.user_id = u.id
+         WHERE u.username = ? COLLATE NOCASE",
+    )
+    .bind(&username)
+    .fetch_optional(&state.db)
+    .await?;
+    match row {
+        Some((name, Some(pub_key))) => Ok(Json(json!({ "username": name, "pub_key": pub_key }))),
+        _ => Err(AppError::NotFound.into()),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct RecipientReq {
+    username: String,
+    /// The share key, wrapped for this recipient (base64url).
+    wrapped_key: String,
+}
+
+#[derive(Deserialize)]
+pub struct RecipientsReq {
+    recipients: Vec<RecipientReq>,
+}
+
+const MAX_RECIPIENTS: usize = 50;
+
+/// `POST /api/drive/shares/{id}/recipients` : the owner of a restricted share
+/// names the accounts allowed to open it. Adding again replaces the wrapped key.
+pub async fn api_recipients_set(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<RecipientsReq>,
+) -> ApiResult<Json<Value>> {
+    user.check_csrf_header(&headers)?;
+    if req.recipients.is_empty() || req.recipients.len() > MAX_RECIPIENTS {
+        return Err(bad("Nombre de destinataires invalide.").into());
+    }
+    let owned: Option<i64> = sqlx::query_scalar("SELECT 1 FROM shares WHERE id = ? AND owner_id = ? AND restricted = 1")
+        .bind(&id)
+        .bind(&user.id)
+        .fetch_optional(&state.db)
+        .await?;
+    if owned.is_none() {
+        return Err(AppError::NotFound.into());
+    }
+    let mut tx = state.db.begin().await?;
+    for r in &req.recipients {
+        if !is_b64url(&r.wrapped_key, MAX_BLOB) {
+            return Err(bad("Clé du partage invalide.").into());
+        }
+        let found: Option<String> = sqlx::query_scalar(
+            "SELECT u.id FROM users u JOIN drive_keys k ON k.user_id = u.id
+             WHERE u.username = ? COLLATE NOCASE AND k.pub_key IS NOT NULL",
+        )
+        .bind(&r.username)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(recipient_id) = found else {
+            return Err(bad(&format!("Destinataire inconnu ou sans clé de partage : {}", r.username)).into());
+        };
+        sqlx::query(
+            "INSERT OR REPLACE INTO share_recipients (share_id, user_id, sender_id, wrapped_key, created_at)
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(&recipient_id)
+        .bind(&user.id)
+        .bind(&r.wrapped_key)
+        .bind(now())
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Json(json!({ "ok": true, "count": req.recipients.len() })))
+}
+
+/// `GET /api/drive/shared` : shares other accounts sent to the signed-in user.
+pub async fn api_shared(State(state): State<AppState>, AuthUser(user): AuthUser) -> ApiResult<Json<Value>> {
+    type Row = (String, Option<String>, String, Option<String>, String, Option<String>, i64);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT s.id, s.enc_algo, r.wrapped_key, s.enc_check, u.username, k.pub_key, r.created_at
+         FROM share_recipients r
+         JOIN shares s ON s.id = r.share_id
+         JOIN users u ON u.id = r.sender_id
+         LEFT JOIN drive_keys k ON k.user_id = r.sender_id
+         WHERE r.user_id = ? AND s.completed = 1
+           AND (s.expires_at IS NULL OR s.expires_at > ?)
+           AND (s.max_downloads IS NULL OR s.download_count < s.max_downloads)
+         ORDER BY r.created_at DESC",
+    )
+    .bind(&user.id)
+    .bind(now())
+    .fetch_all(&state.db)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (share_id, algo, wrapped_key, check, sender, sender_pub, created_at) in rows {
+        let files: Vec<(String, String, i64, Option<i64>)> =
+            sqlx::query_as("SELECT id, name, size, enc_index FROM files WHERE share_id = ? ORDER BY enc_index, name")
+                .bind(&share_id)
+                .fetch_all(&state.db)
+                .await?;
+        out.push(json!({
+            "share_id": share_id,
+            "algo": algo,
+            "wrapped_key": wrapped_key,
+            "check": check,
+            "sender": sender,
+            "sender_pub": sender_pub,
+            "created_at": created_at,
+            "files": files
+                .into_iter()
+                .map(|(id, name, size, index)| json!({ "id": id, "name": name, "size": size, "index": index.unwrap_or(0) }))
+                .collect::<Vec<_>>(),
+        }));
+    }
+    Ok(Json(json!(out)))
 }
