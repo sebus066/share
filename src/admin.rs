@@ -32,23 +32,26 @@ struct AdminShareDb {
 }
 
 async fn page_with(state: &AppState, me: &User, status: StatusCode, error: Option<String>) -> AppResult<Response> {
-    let rows: Vec<(String, String, bool, i64, i64, i64)> = sqlx::query_as(
+    let rows: Vec<(String, String, bool, i64, i64, i64, i64, Option<i64>)> = sqlx::query_as(
         "SELECT u.id, u.username, u.is_admin, u.created_at,
                 (SELECT COUNT(*) FROM shares s WHERE s.owner_id = u.id AND s.completed = 1),
-                (SELECT COALESCE(SUM(f.size), 0) FROM files f JOIN shares s ON s.id = f.share_id WHERE s.owner_id = u.id)
+                (SELECT COALESCE(SUM(f.size), 0) FROM files f JOIN shares s ON s.id = f.share_id WHERE s.owner_id = u.id),
+                (SELECT COALESCE(SUM(v.size), 0) FROM drive_versions v JOIN drive_files d ON d.id = v.file_id WHERE d.owner_id = u.id),
+                u.quota_bytes
          FROM users u ORDER BY u.created_at",
     )
     .fetch_all(&state.db)
     .await?;
     let users = rows
         .into_iter()
-        .map(|(id, username, is_admin, created, shares, bytes)| UserRow {
+        .map(|(id, username, is_admin, created, shares, bytes, cloud, quota)| UserRow {
             is_me: id == me.id,
             id,
             username,
             is_admin,
             shares,
-            size: format_size(bytes),
+            size: format_size(bytes + cloud),
+            quota_mb: quota.map(|q| (q / (1024 * 1024)).to_string()).unwrap_or_default(),
             created: format_date(created),
         })
         .collect();
@@ -177,4 +180,38 @@ pub async fn delete_user(
     delete_shares(&state, &ids).await?;
     sqlx::query("DELETE FROM users WHERE id = ?").bind(&uid).execute(&state.db).await?;
     Ok(Redirect::to("/admin").into_response())
+}
+
+#[derive(Deserialize)]
+pub struct QuotaForm {
+    #[serde(rename = "_csrf", default)]
+    csrf: String,
+    /// Mo ; vide = pas de limite.
+    quota_mb: String,
+}
+
+/// `POST /admin/users/{uid}/quota` : sets a user's personal cloud quota.
+pub async fn set_quota(
+    State(state): State<AppState>,
+    AdminUser(me): AdminUser,
+    Path(uid): Path<String>,
+    Form(f): Form<QuotaForm>,
+) -> AppResult<Response> {
+    me.check_csrf(&f.csrf)?;
+    let quota = match f.quota_mb.trim() {
+        "" => None,
+        mb => {
+            let mb: i64 = mb.parse().ok().filter(|m| *m >= 0).ok_or_else(|| AppError::BadRequest("Quota invalide.".into()))?;
+            Some(mb.saturating_mul(1024 * 1024))
+        }
+    };
+    let res = sqlx::query("UPDATE users SET quota_bytes = ? WHERE id = ?")
+        .bind(quota)
+        .bind(&uid)
+        .execute(&state.db)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(Redirect::to("/admin#utilisateurs").into_response())
 }

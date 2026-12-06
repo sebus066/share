@@ -442,9 +442,21 @@ const ShareCrypto = (() => {
     return groups.join("-");
   }
 
+  /**
+   * Wraps a key (raw bytes) with another key, for the personal cloud: the cloud
+   * key is stored encrypted by the passphrase and by the recovery phrase.
+   * Nonce index 2 is reserved for this (0 = check, 1 = message).
+   */
+  async function wrapKey(wrapper, raw) {
+    return b64u(await wrapper.seal(nonce(SHARE_INDEX, 2), KIND.check, raw));
+  }
+  async function unwrapKey(wrapper, algo, wrapped) {
+    const raw = await wrapper.open(nonce(SHARE_INDEX, 2), KIND.check, unb64u(wrapped));
+    return new ShareKey(algo, raw);
+  }
   return {
     CHUNK, TAG, ALGOS, ShareKey, available, chunkCount, encryptedSize, plainSize,
-    randomSalt, generatePassphrase, b64u, unb64u, _chacha: chacha, _Poly1305: Poly1305,
+    randomSalt, generatePassphrase, b64u, unb64u, wrapKey, unwrapKey, _chacha: chacha, _Poly1305: Poly1305,
   };
 })();
 

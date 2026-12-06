@@ -2,6 +2,7 @@ mod admin;
 mod auth;
 mod error;
 mod disk;
+mod drive;
 mod ratelimit;
 mod shares;
 mod util;
@@ -171,6 +172,7 @@ pub fn router(state: AppState) -> Router {
         .route("/login", get(auth::login_page).post(auth::login_submit))
         .route("/logout", post(auth::logout))
         .route("/new", get(shares::new_page))
+        .route("/cloud", get(drive::page))
         .route("/shares/{id}/delete", post(shares::delete_share))
         .route("/api/shares", post(shares::api_create))
         .route("/api/disk", get(disk::api_disk))
@@ -180,14 +182,31 @@ pub fn router(state: AppState) -> Router {
         .route("/s/{id}", get(shares::public_page))
         .route("/s/{id}/unlock", post(shares::unlock))
         .route("/s/{id}/f/{fid}", get(shares::download))
+        .route("/api/drive/keys", get(drive::api_keys_get).post(drive::api_keys_create))
+        .route("/api/drive/index", post(drive::api_index))
+        .route("/api/drive/keys/passphrase", post(drive::api_passphrase_change))
+        .route("/api/drive/folders/tree", get(drive::api_folders_tree))
+        .route("/api/drive/list", get(drive::api_list))
+        .route("/api/drive/folders", post(drive::api_folder_create))
+        .route("/api/drive/folders/{id}/update", post(drive::api_folder_update))
+        .route("/api/drive/folders/{id}/delete", post(drive::api_folder_delete))
+        .route("/api/drive/files", post(drive::api_file_create))
+        .route("/api/drive/files/{id}/update", post(drive::api_file_update))
+        .route("/api/drive/files/{id}/delete", post(drive::api_file_delete))
+        .route("/api/drive/files/{id}/versions", get(drive::api_versions_list).post(drive::api_version_create))
+        .route("/api/drive/versions/{vid}", get(drive::api_version_download).put(drive::api_version_chunk))
+        .route("/api/drive/versions/{vid}/complete", post(drive::api_version_complete))
+        .route("/api/drive/versions/{vid}/delete", post(drive::api_version_delete))
         .route("/admin", get(admin::page))
         .route("/admin/users", post(admin::create_user))
         .route("/admin/users/{uid}/delete", post(admin::delete_user))
+        .route("/admin/users/{uid}/quota", post(admin::set_quota))
         .route("/admin/shares/{key}/delete", post(admin::delete_share))
         .route("/static/app.css", get(|| static_file("text/css", include_str!("../static/app.css"))))
         .route("/static/app.js", get(|| static_file("text/javascript", include_str!("../static/app.js"))))
         .route("/static/upload.js", get(|| static_file("text/javascript", include_str!("../static/upload.js"))))
         .route("/static/crypto.js", get(|| static_file("text/javascript", include_str!("../static/crypto.js"))))
+        .route("/static/drive.js", get(|| static_file("text/javascript", include_str!("../static/drive.js"))))
         .route("/static/download.js", get(|| static_file("text/javascript", include_str!("../static/download.js"))))
         .route("/static/logo.svg", get(|| static_file("image/svg+xml", include_str!("../static/logo.svg"))))
         // Forms and JSON bodies are small. Chunk uploads read the raw body
