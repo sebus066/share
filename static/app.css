@@ -417,10 +417,10 @@ th {
   border-bottom: 1.5px solid var(--line);
 }
 tr:last-child td { border-bottom: none; }
-td.actions { text-align: right; min-width: 15rem; }
-td.actions form { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .4rem; margin-bottom: .4rem; }
+td.actions { text-align: right; }
+td.actions form { display: flex; flex-direction: column; align-items: flex-end; gap: .35rem; margin-bottom: .4rem; }
 td.actions form:last-child { margin-bottom: 0; }
-td.actions input { width: 10.5rem; min-width: 0; }
+td.actions input { width: 9.5rem; min-width: 0; }
 
 /* ---- Toast ---- */
 
