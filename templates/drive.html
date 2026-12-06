@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}Cloud{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Chiffré de bout en bout</p>
+    <h1>Cloud</h1>
+  </div>
+</div>
+<p id="drive-error" class="error" role="alert" hidden></p>
+
+<section id="gate-loading" class="card">
+  <p class="muted">Chargement…</p>
+</section>
+
+<section id="gate-setup" class="card" hidden>
+  <h2>Créer votre cloud</h2>
+  <p class="muted">Choisissez une phrase secrète. Elle chiffre vos fichiers dans ce navigateur : le serveur ne peut ni la lire, ni la retrouver. Si vous la perdez, seule la phrase de récupération permet de récupérer vos données.</p>
+  <form id="setup-form">
+    <label>Phrase secrète (12 caractères minimum)
+      <input type="password" id="setup-pass" autocomplete="new-password" required minlength="12">
+    </label>
+    <label>Confirmer la phrase secrète
+      <input type="password" id="setup-pass2" autocomplete="new-password" required minlength="12">
+    </label>
+    <button type="submit" class="btn">Créer mon cloud</button>
+  </form>
+</section>
+
+<section id="gate-recovery" class="card" hidden>
+  <h2>Phrase de récupération</h2>
+  <p class="muted">Notez-la sur papier et gardez-la en lieu sûr. Elle ne sera plus jamais affichée.</p>
+  <p id="recovery-phrase" class="mono"></p>
+  <label><input type="checkbox" id="recovery-saved"> Je l'ai notée en lieu sûr</label>
+  <p><button type="button" class="btn" id="recovery-continue" disabled>Continuer</button></p>
+</section>
+
+<section id="gate-unlock" class="card" hidden>
+  <h2>Déverrouiller le cloud</h2>
+  <form id="unlock-form">
+    <label>Phrase secrète
+      <input type="password" id="unlock-pass" autocomplete="current-password" required>
+    </label>
+    <button type="submit" class="btn">Déverrouiller</button>
+  </form>
+  <details>
+    <summary>Phrase oubliée ? Utiliser la phrase de récupération</summary>
+    <form id="recover-form">
+      <label>Phrase de récupération
+        <input type="text" id="recover-phrase" autocomplete="off" required>
+      </label>
+      <button type="submit" class="btn">Déverrouiller</button>
+    </form>
+  </details>
+</section>
+
+<section id="cloud" hidden>
+  <div class="drive-bar">
+    <nav id="crumbs" class="crumbs"></nav>
+    <div class="drive-actions">
+      <button type="button" class="btn btn-small" id="btn-folder">Nouveau dossier</button>
+      <label class="btn btn-small" for="file-input">Envoyer un fichier</label>
+      <input type="file" id="file-input" multiple hidden>
+    </div>
+  </div>
+  <p id="drive-quota" class="muted small"></p>
+  <p id="drive-progress" class="muted small" hidden></p>
+  <div class="table-wrap card flush">
+    <table>
+      <thead><tr><th>Nom</th><th>Taille</th><th>Versions</th><th>Modifié le</th><th></th></tr></thead>
+      <tbody id="items"></tbody>
+    </table>
+  </div>
+  <section id="move" class="card" hidden>
+    <h2 id="move-title"></h2>
+    <p><select id="move-target"></select></p>
+    <p class="drive-actions">
+      <button type="button" class="btn btn-small" id="move-go">Déplacer ici</button>
+      <button type="button" class="btn btn-small" id="move-cancel">Annuler</button>
+    </p>
+  </section>
+  <section id="history" class="card" hidden>
+    <h2 id="history-title"></h2>
+    <div class="drive-actions">
+      <label class="btn btn-small" for="version-input">Ajouter une version</label>
+      <input type="file" id="version-input" hidden>
+    </div>
+    <table>
+      <thead><tr><th>Date</th><th>Taille</th><th>État</th><th></th></tr></thead>
+      <tbody id="versions"></tbody>
+    </table>
+  </section>
+</section>
+  <details class="card">
+    <summary>Changer la phrase secrète</summary>
+    <p class="muted small">Vos fichiers ne sont pas réencodés : seule la clé est réenveloppée. La phrase de récupération reste valable.</p>
+    <form id="pass-form">
+      <label>Nouvelle phrase secrète (12 caractères minimum)
+        <input type="password" id="newpass" autocomplete="new-password" required minlength="12">
+      </label>
+      <label>Confirmer
+        <input type="password" id="newpass2" autocomplete="new-password" required minlength="12">
+      </label>
+      <button type="submit" class="btn btn-small">Modifier la phrase</button>
+    </form>
+    <p id="pass-ok" class="muted" hidden></p>
+  </details>
+</section>
+<script src="/static/crypto.js"></script>
+<script src="/static/drive.js"></script>
+{% endblock %}

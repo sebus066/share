@@ -89,6 +89,12 @@ pub struct ShareRow {
 }
 
 #[derive(Template)]
+#[template(path = "drive.html")]
+pub struct DrivePage {
+    pub nav: Nav,
+}
+
+#[derive(Template)]
 #[template(path = "dashboard.html")]
 pub struct DashboardPage {
     pub nav: Nav,
@@ -169,8 +175,10 @@ pub struct UserRow {
     pub is_admin: bool,
     pub is_me: bool,
     pub shares: i64,
-    /// Disk space taken by the user's shares.
+    /// Disk space taken by the user's shares and cloud.
     pub size: String,
+    /// Quota in Mo for the form field (empty = no limit).
+    pub quota_mb: String,
     pub created: String,
 }
 

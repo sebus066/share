@@ -5,7 +5,7 @@
 {% include "disk.html" %}
 <div class="table-wrap card flush">
 <table>
-  <thead><tr><th>Nom</th><th>Rôle</th><th>Partages</th><th>Espace utilisé</th><th>Créé le</th><th></th></tr></thead>
+  <thead><tr><th>Nom</th><th>Rôle</th><th>Partages</th><th>Espace utilisé</th><th>Quota cloud</th><th>Créé le</th><th></th></tr></thead>
   <tbody>
   {% for u in users %}
     <tr>
@@ -13,6 +13,13 @@
       <td>{% if u.is_admin %}Administrateur{% else %}Utilisateur{% endif %}</td>
       <td>{{ u.shares }}</td>
       <td class="mono">{{ u.size }}</td>
+      <td>
+        <form method="post" action="/admin/users/{{ u.id }}/quota" class="inline quota-form">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf }}">
+          <input type="number" name="quota_mb" min="0" step="1" value="{{ u.quota_mb }}" placeholder="illimité" aria-label="Quota en Mo pour {{ u.username }}">
+          <button type="submit" class="btn btn-small">Enregistrer</button>
+        </form>
+      </td>
       <td>{{ u.created }}</td>
       <td class="actions">
         {% if !u.is_me %}
