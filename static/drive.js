@@ -262,6 +262,7 @@
           ["Supprimer", () => removeFolder(item.id, item.name), true],
         ]
       : [
+          ...(isImage(item) ? [["Aperçu", () => openPreview(item)]] : []),
           ["Historique", () => showHistory(item.id, item.name)],
           ["Ajouter une version", () => { current = { id: item.id, name: item.name }; $("version-input").click(); }],
           ["Partager…", () => openShare(item)],
@@ -296,7 +297,9 @@
   document.addEventListener("click", (e) => {
     if (!$("drive-menu").contains(e.target) && !(e.target.dataset && e.target.dataset.more !== undefined)) closeMenu();
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { closeMenu(); closePreview(); }
+  });
   window.addEventListener("scroll", closeMenu, { passive: true });
 
   // Un élément déposé sur un dossier (ou sur la racine via le fil d'Ariane) :
@@ -438,9 +441,15 @@
 
     const box = $("items");
     box.replaceChildren();
-    for (const it of items) box.append(card(it));
+    const withThumbs = [];
+    for (const it of items) {
+      const el = card(it);
+      box.append(el);
+      if (isImage(it)) withThumbs.push([it, el]);
+    }
     $("drop-empty").hidden = items.length > 0;
     setView(view);
+    fillThumbs(withThumbs);
   }
 
   function card(item) {
@@ -479,6 +488,7 @@
 
     const open = () => {
       if (item.kind === "folder") openFolder({ id: item.id, name: item.name }, [...trail, { id: item.id, name: item.name }]);
+      else if (isImage(item)) openPreview(item).catch((err) => showError(err.message));
       else showHistory(item.id, item.name).catch((err) => showError(err.message));
     };
     el.addEventListener("dblclick", open);
@@ -777,6 +787,87 @@
     }
   }
 
+  // ---- Aperçus : les images sont déchiffrées dans le navigateur ----
+
+  const IMAGE_NAME = /\.(jpe?g|png|gif|webp)$/i;
+  const THUMB_MAX_BYTES = 25 * 1024 * 1024; // au-delà, pas de miniature
+  const thumbs = new Map(); // id de version -> URL de la miniature
+  let previewUrl = null;
+
+  function isImage(item) {
+    return item.kind === "file" && IMAGE_NAME.test(item.name) && !!(item.raw && item.raw.version);
+  }
+
+  /** Contenu clair d'une version, déchiffré morceau par morceau. */
+  async function plainBlob(version, size, index) {
+    const res = await api(`/api/drive/versions/${version}`, { raw: true });
+    if (!res.ok) throw new Error(`Lecture impossible (erreur ${res.status}).`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const n = C.chunkCount(C.plainSize(size));
+    const parts = [];
+    for (let i = 0; i < n; i++) {
+      const slice = bytes.subarray(i * CT, Math.min(bytes.length, (i + 1) * CT));
+      parts.push(await key.decryptChunk(index, i, i === n - 1, slice));
+    }
+    return new Blob(parts);
+  }
+
+  /** Miniature de 320 px maximum, créée une seule fois par version. */
+  async function thumbFor(item) {
+    const r = item.raw;
+    if (thumbs.has(r.version)) return thumbs.get(r.version);
+    if (r.size > THUMB_MAX_BYTES) return null;
+    const bitmap = await createImageBitmap(await plainBlob(r.version, r.size, r.enc_index));
+    const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", 0.8));
+    const url = URL.createObjectURL(blob);
+    thumbs.set(r.version, url);
+    return url;
+  }
+
+  /** Remplit les miniatures une à une, sans bloquer l'affichage de la liste. */
+  async function fillThumbs(pairs) {
+    for (const [item, el] of pairs) {
+      if (!el.isConnected) continue;
+      try {
+        const url = await thumbFor(item);
+        if (!url || !el.isConnected) continue;
+        const img = document.createElement("img");
+        img.className = "drive-thumb";
+        img.alt = "";
+        img.draggable = false;
+        img.src = url;
+        el.querySelector(".drive-icon").replaceChildren(img);
+      } catch {
+        // Pas de miniature : l'icône reste.
+      }
+    }
+  }
+
+  async function openPreview(item) {
+    const r = item.raw;
+    const blob = await plainBlob(r.version, r.size, r.enc_index);
+    closePreview();
+    previewUrl = URL.createObjectURL(blob);
+    $("preview-name").textContent = item.name;
+    $("preview-img").src = previewUrl;
+    $("preview").hidden = false;
+    $("preview-close").focus();
+  }
+
+  function closePreview() {
+    if (!previewUrl) return;
+    $("preview").hidden = true;
+    $("preview-img").removeAttribute("src");
+    URL.revokeObjectURL(previewUrl);
+    previewUrl = null;
+  }
+
   // ---- Partagé avec moi : déchiffrement avec la clé reçue ----
 
   async function sharedKey(sh) {
@@ -1029,6 +1120,7 @@
   $("share-go").addEventListener("click", () => onShareCreate());
   $("share-copy").addEventListener("click", () => copyLink());
   $("share-close").addEventListener("click", () => ($("share").hidden = true));
+  $("preview-close").addEventListener("click", () => closePreview());
   $("share-again").addEventListener("click", () => openShare(shareTarget));
   $("view-grid").addEventListener("click", () => setView("grid"));
   $("view-list").addEventListener("click", () => setView("list"));
