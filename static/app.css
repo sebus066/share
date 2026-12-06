@@ -760,3 +760,135 @@ tr.row-off td { color: var(--ink-soft); }
   box-shadow: var(--shadow-sm);
 }
 .chip:hover { background: var(--accent-soft); color: var(--ink); }
+
+/* ---- Shell connecté : barre latérale sobre (style Drive) ----
+   Appliqué seulement aux pages où l'utilisateur est connecté (body.shell).
+   Les pages publiques gardent l'identité « paper & ink ». */
+
+body.shell {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  min-height: 100vh;
+  --paper: #ffffff;
+  --paper-2: #f1f3f4;
+  --card: #ffffff;
+  --ink: #1f1f1f;
+  --ink-soft: #5f6368;
+  --line: #e3e5e8;
+  --hair: #e3e5e8;
+  --accent: #0b57d0;
+  --accent-ink: #ffffff;
+  --accent-soft: #eaf1fb;
+  --shadow: none;
+  --shadow-sm: none;
+  --serif: var(--sans);
+  --radius: 12px;
+  background: var(--paper);
+  font-size: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  body.shell {
+    --paper: #202124;
+    --paper-2: #2a2b2e;
+    --card: #202124;
+    --ink: #e8eaed;
+    --ink-soft: #9aa0a6;
+    --line: #3c4043;
+    --hair: #3c4043;
+    --accent: #8ab4f8;
+    --accent-ink: #202124;
+    --accent-soft: #1d2e47;
+  }
+}
+body.shell .page { min-width: 0; display: flex; flex-direction: column; padding: 8px 16px 0 0; }
+body.shell main { max-width: 960px; width: 100%; margin: 1.25rem 0 2rem; padding: 0; }
+body.shell .footer { padding: .5rem 0 1rem; text-align: left; }
+
+/* Barre latérale */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 8px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+}
+.sidebar .brand { padding: 8px 12px 16px; font-size: 1.35rem; }
+.btn.btn-new {
+  align-self: flex-start;
+  margin: 0 0 12px 4px;
+  padding: .85rem 1.4rem .85rem 1.1rem;
+  border-radius: 16px;
+  font-weight: 500;
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .08);
+  transform: none;
+}
+.btn.btn-new:hover { color: var(--ink); background: var(--card); box-shadow: 0 2px 6px rgba(0, 0, 0, .14); transform: none; }
+.side-nav { display: flex; flex-direction: column; gap: 2px; }
+.side-nav a {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 14px 0 26px;
+  border-radius: 0 18px 18px 0;
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+.side-nav a:hover { background: var(--paper-2); color: var(--ink); }
+.side-foot { margin-top: auto; padding: 0 14px; }
+.side-foot button.link { font-size: .85rem; color: var(--ink-soft); background: none; border: 0; padding: .4rem 0; cursor: pointer; }
+.side-foot button.link:hover { color: var(--accent); }
+
+/* Boutons et cartes plats */
+body.shell .btn {
+  border: 0;
+  border-radius: 18px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 500;
+  padding: .5rem 1.1rem;
+}
+body.shell .btn:hover { color: var(--accent-ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); transform: none; }
+body.shell .btn-ghost, body.shell .btn-danger { background: var(--card); color: var(--accent); border: 1px solid var(--line); }
+body.shell .btn-danger { color: var(--danger); }
+body.shell .card { border: 1px solid var(--line); box-shadow: none; }
+body.shell .page-head { align-items: center; }
+body.shell h1 { font-family: var(--sans); font-weight: 400; font-size: 1.75rem; }
+
+/* Liste de partages : lignes séparées, pas de cartes */
+body.shell .shares { gap: 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--card); }
+body.shell .share-card {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  border-left: 0;
+  padding: .75rem 1.1rem;
+}
+body.shell .share-card:last-child { border-bottom: 0; }
+body.shell .share-card:hover { background: var(--paper-2); }
+body.shell .share-card.inactive { opacity: .6; }
+body.shell .share-title { font-family: var(--sans); font-weight: 500; font-size: 1rem; }
+body.shell .stats dt { font-family: var(--sans); text-transform: none; letter-spacing: 0; font-size: .78rem; }
+body.shell .stats dd { font-weight: 400; color: var(--ink); }
+body.shell .tag { font-family: var(--sans); text-transform: none; letter-spacing: 0; border: 0; background: var(--accent-soft); color: var(--accent); }
+body.shell .tag-off { background: var(--paper-2); color: var(--ink-soft); }
+body.shell .tag-enc { color: #137333; background: #e6f4ea; }
+@media (prefers-color-scheme: dark) { body.shell .tag-enc { color: #81c995; background: #1e3324; } }
+
+/* Petits écrans : la barre latérale passe en haut */
+@media (max-width: 820px) {
+  body.shell { grid-template-columns: 1fr; }
+  .sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 10px 12px; gap: 8px 12px; }
+  .sidebar .brand { padding: 0 8px 0 0; }
+  .btn.btn-new { margin: 0; }
+  .side-nav { flex-direction: row; flex-wrap: wrap; }
+  .side-nav a { padding: 0 10px; border-radius: 18px; height: 32px; }
+  .side-foot { margin: 0 0 0 auto; padding: 0; }
+  body.shell .page { padding: 0 12px; }
+}
