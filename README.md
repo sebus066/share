@@ -86,7 +86,8 @@
 | **Espace disque surveillé** | Place restante affichée et mise à jour en continu ; un fichier trop gros pour le disque est refusé avant l'envoi |
 | **Ménage automatique** | Partages expirés, épuisés ou abandonnés supprimés du disque, ainsi que tout fichier qui n'appartient plus à aucun partage |
 | **Cloud personnel** | Dossiers, glisser-déposer, historique des versions, aperçus d'images ; tout est chiffré dans le navigateur ([détails](#cloud-personnel)) |
-| **Partage avec des personnes** | Envoi à d'autres comptes du serveur, sans lien à transmettre |
+| **Partage avec des personnes** | Envoi à d'autres comptes du serveur, sans lien à transmettre ; une adresse sans compte reçoit un lien d'invitation |
+| **Mise à jour depuis l'application** | Un bouton dans l'administration met share à jour (installation Docker, voir [section 5.1](#51-mise-à-jour-depuis-lapplication)) |
 | **Quota par utilisateur** | Espace cloud limité, fixé par l'administrateur |
 | **Liens propres** | Adresse réelle de la machine, ou votre domaine via `SHARE_BASE_URL` |
 
@@ -154,6 +155,7 @@ Un espace de stockage privé sur votre serveur, chiffré dans votre navigateur. 
 - **Partager** :
   - **Lien public** : crée une copie chiffrée avec sa propre clé, et affiche un QR code.
   - **Personnes précises** : entrez les identifiants des comptes destinataires, séparés par des virgules. Chacun doit avoir ouvert son cloud une fois. Le partage apparaît dans « Partagé avec moi » ; aucun lien à transmettre.
+  - **Adresse e-mail** : une adresse qui correspond à un compte existant fonctionne comme un identifiant. Pour une adresse sans compte, share affiche un **lien d'invitation** à copier et à envoyer vous-même (par e-mail, SMS, etc.). Le lien est valable 14 jours et ne sert qu'une fois. La personne y choisit son nom d'utilisateur et son mot de passe, puis le partage l'attend. Il lui arrive dès que **vous** ouvrez votre cloud après son inscription : votre navigateur lui envoie alors la clé. Le lien n'est affiché qu'une fois ; pour en obtenir un autre, refaites le partage avec la même adresse. Chaque compte peut créer 50 invitations par jour.
 - **Expiration** : un dossier n'expire pas par défaut ; un fichier expire au bout de 7 jours. Vous pouvez changer ce choix.
 - **Quota** : l'administrateur peut fixer un quota par utilisateur, dans la page Utilisateurs.
 
@@ -713,6 +715,42 @@ sudo systemctl restart share
 ```
 
 Les migrations de la base sont appliquées automatiquement au démarrage. Avec Docker, voir la [section 3.4](#34-mettre-à-jour-sauvegarder-désinstaller-docker).
+
+### 5.1 Mise à jour depuis l'application
+
+Avec Docker, la page **Administration** contient un bouton **Mettre à jour** (section « Mise à jour et sauvegarde »). Il ne met pas à jour share lui-même : il écrit une demande dans le volume de données, et un petit service sur l'hôte la traite. L'application n'a jamais accès à Docker.
+
+Ce service doit être installé une fois sur le serveur. Il se trouve dans le dossier `deploy/` du dépôt. Depuis ce dossier :
+
+```bash
+sudo install -m 755 deploy/share-update.sh /usr/local/bin/share-update.sh
+sudo install -m 644 deploy/share-update.service /etc/systemd/system/share-update.service
+sudo install -m 644 deploy/share-update.timer /etc/systemd/system/share-update.timer
+```
+
+Remplacez le dossier d'utilisateur dans le service par le vôtre (ici `/home/sebastien`) :
+
+```bash
+sudo sed -i 's#/home/UTILISATEUR/#/home/sebastien/#' /etc/systemd/system/share-update.service
+```
+
+Puis activez la vérification, chaque minute :
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now share-update.timer
+systemctl list-timers | grep share-update
+```
+
+Pour lancer une mise à jour, appuyez sur **Mettre à jour**. Dans la minute qui suit, l'application télécharge la dernière image (`docker compose pull share`) et redémarre le conteneur (`docker compose up -d share`). Le redémarrage interrompt le service quelques secondes. Le résultat est écrit dans le fichier `update-status` du volume et affiché sur la page Administration.
+
+En cas d'échec :
+
+```bash
+journalctl -u share-update -n 50
+```
+
+Le dossier du projet Docker est `~/my-server` par défaut. Pour un autre dossier ou un autre nom de volume, modifiez les variables `SHARE_PROJECT_DIR` et `SHARE_VOLUME` dans le service.
 
 ---
 
