@@ -143,6 +143,10 @@ Ce qui est chiffré : le contenu des fichiers, leurs noms et le message au desti
 
 Un espace de stockage privé sur votre serveur, chiffré dans votre navigateur. Ouvrez-le avec **Cloud** dans la barre de navigation.
 
+<p align="center">
+  <img src="docs/screenshots/cloud.png" alt="Cloud personnel : dossiers et aperçus d'images" width="92%">
+</p>
+
 - **Créer le cloud** : choisissez une phrase secrète (12 caractères minimum). Une **phrase de récupération** en cinq groupes s'affiche une seule fois : notez-la. Elle permet de rouvrir le cloud si vous oubliez la phrase secrète.
 - **Organiser** : dossiers, affichage en grille ou en liste, glisser-déposer pour déplacer ou importer, menu clic droit (ou « ⋯ » sur téléphone).
 - **Versions** : « Ajouter une version » garde l'ancienne. L'historique permet de télécharger ou de supprimer une version.
@@ -728,6 +732,8 @@ sudo tar czf ~/share-sauvegarde-$(date +%F).tar.gz -C /var/lib share
 sudo systemctl start share
 ```
 
+> La sauvegarde contient le cloud chiffré, mais **pas** la phrase de récupération du cloud : sans elle, une restauration ne permet plus de lire les fichiers du cloud si la phrase secrète est oubliée. Gardez-la à part, dans un gestionnaire de mots de passe.
+
 ---
 
 ## 7. Désinstallation
@@ -807,6 +813,9 @@ Variables d'environnement, dans `/etc/share/share.env` (installation source) ou 
 - Cookies HttpOnly et SameSite=Lax, en-têtes CSP et anti-cadre, liens de partage jamais transmis aux autres sites
 - Fichiers toujours servis en pièce jointe ; noms sur disque générés par le serveur
 - Service systemd durci : utilisateur dédié, écriture limitée à `/var/lib/share`
+- Cloud personnel : la clé du cloud n'existe qu'enveloppée par la phrase secrète et par la phrase de récupération ; le serveur ne garde que ces copies chiffrées et ne voit jamais de clair
+- Partage avec des personnes : la clé du partage est enveloppée pour chaque destinataire (ECDH P-256 et AES-256-GCM) ; un visiteur non invité ne peut ni ouvrir la page, ni télécharger
+- Un compte connecté peut vérifier qu'un identifiant de compte existe (la clé publique est accessible à tout compte connecté)
 
 Pour une exposition sur Internet, le HTTPS ([section 4](#4-https-avec-nginx)) est indispensable.
 
@@ -824,6 +833,11 @@ Pour une exposition sur Internet, le HTTPS ([section 4](#4-https-avec-nginx)) es
 | Les liens copiés contiennent une mauvaise adresse | Définissez `SHARE_BASE_URL` |
 | Erreur 413 lors d'un envoi derrière nginx | `client_max_body_size` est trop petit : vérifiez que `share-proxy.conf` est bien inclus |
 | Port 8080 déjà utilisé | Changez le port dans `SHARE_BIND` (et dans `nginx-share.conf` si besoin) |
+| « Phrase incorrecte » au déverrouillage du cloud | Vérifiez la phrase (majuscules et espaces comptent). Si elle est perdue, utilisez la phrase de récupération |
+| « Le cloud doit être ouvert en HTTPS » | Le cloud demande HTTPS ou `localhost` : suivez la [section 4](#4-https-avec-nginx) |
+| « … est introuvable ou n'a pas encore ouvert son cloud » | Le destinataire doit s'être connecté et avoir ouvert son cloud au moins une fois |
+| « Espace disque insuffisant » lors d'une copie vers un partage | L'espace disque est vérifié même pour les copies du cloud : libérez de la place |
+| Un visiteur voit « Partage réservé » | Normal : le partage est réservé aux personnes invitées, qui doivent se connecter avec leur compte |
 
 ---
 
@@ -847,12 +861,16 @@ Structure du code :
 - `src/auth.rs` : installation, connexion, sessions, jetons CSRF
 - `src/ratelimit.rs` : limite de tentatives
 - `src/shares.rs` : partages, envoi par morceaux, téléchargement, nettoyage
-- `static/crypto.js` : chiffrement de bout en bout (AES-GCM, ChaCha20-Poly1305, PBKDF2)
-- `static/upload.js` et `static/download.js` : envoi chiffré, déchiffrement côté destinataire
-- `src/admin.rs` : gestion des utilisateurs et nettoyage des partages (sans accès à leur contenu)
+- `src/drive.rs` : cloud personnel (dossiers, versions, clés, partage avec des personnes)
+- `src/disk.rs` : espace disque, refus des envois trop gros
+- `src/admin.rs` : gestion des utilisateurs, quotas, nettoyage des partages (sans accès à leur contenu)
 - `src/views.rs` et `templates/` : pages HTML (Askama)
+- `static/crypto.js` : chiffrement de bout en bout (AES-GCM, ChaCha20-Poly1305, PBKDF2, ECDH)
+- `static/upload.js` et `static/download.js` : envoi chiffré, déchiffrement côté destinataire
+- `static/drive.js` : interface du cloud, aperçus, partage
+- `static/qrcode.js` : générateur de QR code (qrcode-generator 2.0.4, MIT), intégré au projet
 - `static/` : CSS, JavaScript, logo
-- `migrations/` : schéma SQLite
+- `migrations/` : schéma SQLite (0001 à 0006, appliquées au démarrage)
 - `deploy/` : service systemd, configuration et site nginx
 
 ---
