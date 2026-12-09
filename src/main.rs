@@ -261,6 +261,10 @@ pub fn router(state: AppState) -> Router {
         .route("/static/zip.js", get(|| static_file("text/javascript", include_str!("../static/zip.js"))))
         .route("/static/download.js", get(|| static_file("text/javascript", include_str!("../static/download.js"))))
         .route("/static/logo.svg", get(|| static_file("image/svg+xml", include_str!("../static/logo.svg"))))
+        .route("/static/manifest.webmanifest", get(|| static_file("application/manifest+json", include_str!("../static/manifest.webmanifest"))))
+        .route("/static/apple-touch-icon.png", get(|| static_png(include_bytes!("../static/apple-touch-icon.png"))))
+        .route("/static/icon-192.png", get(|| static_png(include_bytes!("../static/icon-192.png"))))
+        .route("/static/icon-512.png", get(|| static_png(include_bytes!("../static/icon-512.png"))))
         // Forms and JSON bodies are small. Chunk uploads read the raw body
         // stream, which this limit does not apply to, and enforce sizes themselves.
         .layer(DefaultBodyLimit::max(64 * 1024))
@@ -268,6 +272,17 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn(security_headers))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+async fn static_png(body: &'static [u8]) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 async fn static_file(content_type: &'static str, body: &'static str) -> Response {

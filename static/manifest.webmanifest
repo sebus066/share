@@ -1,0 +1,14 @@
+{
+  "name": "share",
+  "short_name": "share",
+  "description": "Partage de fichiers auto-hébergé",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f0e6",
+  "theme_color": "#1d1b16",
+  "icons": [
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

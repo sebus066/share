@@ -1155,3 +1155,27 @@ body.shell main { border: 0; border-radius: 16px 0 0 0; box-shadow: none; backgr
 /* Liens d invitation affichés après un partage à une adresse sans compte */
 .share-invite { margin-top: .75rem; }
 .share-invite input { width: 100%; }
+
+/* Téléphone : tableau réduit au nom et aux actions, menu défilant, disque masqué */
+@media (max-width: 600px) {
+  .shares-table th:nth-child(2), .shares-table td:nth-child(2),
+  .shares-table th:nth-child(4), .shares-table td:nth-child(4) { display: none; }
+  .shares-table td:first-child { width: auto; max-width: 0; }
+  .shares-table th, .shares-table td { padding: .6rem .5rem; }
+  .shares-table .tags { white-space: normal; }
+  .shares-table .share-title { white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+  .shares-table .name-cell { min-width: 0; }
+  .shares-table td.row-actions .btn { padding: 0 10px; font-size: 13px; }
+  .shares-table td.row-actions { white-space: normal; }
+  .shares-table td.row-actions .btn { display: block; width: 100%; margin: 0 0 4px; }
+  .shares-table td.row-actions form { display: block; margin: 0; }
+  body.shell { grid-template-columns: minmax(0, 1fr); }
+  .sidebar, .page { min-width: 0; max-width: 100%; }
+  .side-nav { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; min-width: 0; scrollbar-width: none; }
+  .side-nav a { flex: none; }
+  .sidebar .disk { display: none; }
+  .top { height: 48px; }
+  .search { height: 40px; }
+  body.shell .page-head { flex-direction: column; align-items: flex-start; gap: 10px; }
+  body.shell h1 { font-size: 20px; }
+}
