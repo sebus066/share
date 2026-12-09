@@ -89,7 +89,13 @@
       <span id="preview-name"></span>
       <button type="button" class="btn btn-small" id="preview-close">Fermer</button>
     </div>
-    <div class="preview-body"><img id="preview-img" alt=""></div>
+    <div class="preview-body">
+      <img id="preview-img" alt="" hidden>
+      <iframe id="preview-frame" title="" hidden></iframe>
+      <pre id="preview-text" hidden></pre>
+      <video id="preview-video" controls hidden></video>
+      <audio id="preview-audio" controls hidden></audio>
+    </div>
   </div>
 
   <div id="drive-menu" class="drive-menu" role="menu" hidden></div>

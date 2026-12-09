@@ -431,7 +431,7 @@
           ["Supprimer", () => removeFolder(item.id, item.name), true],
         ]
       : [
-          ...(isImage(item) ? [["Aperçu", () => openPreview(item)]] : []),
+          ...(viewerKind(item) ? [["Ouvrir", () => openPreview(item)]] : []),
           ["Télécharger", () => downloadFile(item)],
           ["Historique", () => showHistory(item.id, item.name)],
           ["Ajouter une version", () => { current = { id: item.id, name: item.name }; $("version-input").click(); }],
@@ -690,7 +690,7 @@
 
     const open = () => {
       if (item.kind === "folder") openFolder({ id: item.id, name: item.name }, [...trail, { id: item.id, name: item.name }]);
-      else if (isImage(item)) openPreview(item).catch((err) => showError(err.message));
+      else if (viewerKind(item)) openPreview(item).catch((err) => showError(err.message));
       else showHistory(item.id, item.name).catch((err) => showError(err.message));
     };
     el.addEventListener("dblclick", open);
@@ -1107,22 +1107,102 @@
     }
   }
 
-  async function openPreview(item) {
+  // Types ouvrables directement dans le cloud (le reste : historique et téléchargement).
+  const PDF_NAME = /\.pdf$/i;
+  const DOCX_NAME = /\.docx$/i;
+  const SHEET_NAME = /\.(xlsx|xls|ods)$/i;
+  const TEXT_NAME = /\.(txt|md|log|csv|json|xml|ya?ml|toml|ini|conf|js|ts|css|html?|py|rs|sh|rb|go|java|c|h|cpp|sql)$/i;
+  const AUDIO_NAME = /\.(mp3|m4a|wav|ogg|oga|flac|aac)$/i;
+  const VIDEO_NAME = /\.(mp4|m4v|webm|mov|ogv)$/i;
+  const TEXT_MAX_BYTES = 5 * 1024 * 1024;
+
+  function viewerKind(item) {
+    if (item.kind !== "file" || !(item.raw && item.raw.version)) return null;
+    if (IMAGE_NAME.test(item.name)) return "image";
+    if (PDF_NAME.test(item.name)) return "pdf";
+    if (DOCX_NAME.test(item.name)) return "docx";
+    if (SHEET_NAME.test(item.name)) return "sheet";
+    if (AUDIO_NAME.test(item.name)) return "audio";
+    if (VIDEO_NAME.test(item.name)) return "video";
+    if (TEXT_NAME.test(item.name) && item.raw.size <= TEXT_MAX_BYTES) return "text";
+    return null;
+  }
+
+  // Bibliothèques de lecture Word et Excel : chargées seulement à la première ouverture de ce type.
+  const libs = new Map();
+  function loadLib(src, global) {
+    if (!libs.has(src)) {
+      libs.set(src, new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = src;
+        s.onload = () => resolve(window[global]);
+        s.onerror = () => { libs.delete(src); reject(new Error("Bibliothèque de lecture introuvable.")); };
+        document.head.append(s);
+      }));
+    }
+    return libs.get(src);
+  }
+
+  const escHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  /** Document Word converti en HTML, affiché dans un cadre sans script. */
+  async function docxHtml(blob) {
+    const mammoth = await loadLib("/static/vendor/mammoth.js", "mammoth");
+    const result = await mammoth.convertToHtml({ arrayBuffer: await blob.arrayBuffer() });
+    return result.value;
+  }
+
+  /** Classeur Excel : une section par feuille, en tableau. */
+  async function sheetHtml(blob) {
+    const XLSX = await loadLib("/static/vendor/xlsx.js", "XLSX");
+    const wb = XLSX.read(new Uint8Array(await blob.arrayBuffer()), { type: "array" });
+    return wb.SheetNames.map((name) => `<h2>${escHtml(name)}</h2>` + XLSX.utils.sheet_to_html(wb.Sheets[name])).join("");
+  }
+
+  async function openPreview(item, kind = viewerKind(item)) {
     const r = item.raw;
     const blob = await plainBlob(r.version, r.size, r.enc_index);
     closePreview();
-    previewUrl = URL.createObjectURL(blob);
     $("preview-name").textContent = item.name;
-    $("preview-img").src = previewUrl;
+    if (kind === "text") {
+      $("preview-text").textContent = await blob.text();
+      $("preview-text").hidden = false;
+    } else if (kind === "docx" || kind === "sheet") {
+      const body = kind === "docx" ? await docxHtml(blob) : await sheetHtml(blob);
+      const page = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><style>
+        body{font:15px/1.6 system-ui,sans-serif;color:#1d1b16;margin:24px;max-width:860px}
+        table{border-collapse:collapse;margin:0 0 24px}td,th{border:1px solid #d9d3c4;padding:4px 8px;font-size:14px}
+        img{max-width:100%}h2{font-size:17px;margin:24px 0 8px}</style></head><body>${body}</body></html>`;
+      previewUrl = URL.createObjectURL(new Blob([page], { type: "text/html" }));
+      // Sans script et sans accès à l'origine : le contenu du document ne peut rien exécuter.
+      $("preview-frame").setAttribute("sandbox", "");
+      $("preview-frame").title = item.name;
+      $("preview-frame").src = previewUrl;
+      $("preview-frame").hidden = false;
+    } else {
+      previewUrl = URL.createObjectURL(blob);
+      const el = { image: "preview-img", pdf: "preview-frame", audio: "preview-audio", video: "preview-video" }[kind];
+      if (kind === "pdf") {
+        $("preview-frame").removeAttribute("sandbox");
+        $("preview-frame").title = item.name;
+      }
+      $(el).src = previewUrl;
+      $(el).hidden = false;
+    }
     $("preview").hidden = false;
     $("preview-close").focus();
   }
 
   function closePreview() {
-    if (!previewUrl) return;
+    if ($("preview").hidden) return;
     $("preview").hidden = true;
-    $("preview-img").removeAttribute("src");
-    URL.revokeObjectURL(previewUrl);
+    for (const id of ["preview-img", "preview-frame", "preview-audio", "preview-video"]) {
+      $(id).removeAttribute("src");
+      $(id).hidden = true;
+    }
+    $("preview-text").textContent = "";
+    $("preview-text").hidden = true;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = null;
   }
 

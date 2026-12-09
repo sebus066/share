@@ -260,6 +260,8 @@ pub fn router(state: AppState) -> Router {
         .route("/static/drive.js", get(|| static_file("text/javascript", include_str!("../static/drive.js"))))
         .route("/static/zip.js", get(|| static_file("text/javascript", include_str!("../static/zip.js"))))
         .route("/static/download.js", get(|| static_file("text/javascript", include_str!("../static/download.js"))))
+        .route("/static/vendor/mammoth.js", get(|| static_file("text/javascript", include_str!("../static/vendor/mammoth.browser.min.js"))))
+        .route("/static/vendor/xlsx.js", get(|| static_file("text/javascript", include_str!("../static/vendor/xlsx.full.min.js"))))
         .route("/static/logo.svg", get(|| static_file("image/svg+xml", include_str!("../static/logo.svg"))))
         .route("/static/manifest.webmanifest", get(|| static_file("application/manifest+json", include_str!("../static/manifest.webmanifest"))))
         .route("/static/apple-touch-icon.png", get(|| static_png(include_bytes!("../static/apple-touch-icon.png"))))
@@ -303,7 +305,7 @@ async fn security_headers(req: Request, next: Next) -> Response {
     h.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         ),
     );
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
