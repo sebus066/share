@@ -292,6 +292,12 @@
       document.getElementById("share-url").value = url;
       document.getElementById("share-link").href = local;
       document.getElementById("copy-url").addEventListener("click", () => copyText(url));
+      // Feuille de partage du téléphone ou de l'ordinateur (Mail, Messages, AirDrop…), quand le navigateur la propose.
+      const nativeBtn = document.getElementById("native-share");
+      if (navigator.share && nativeBtn) {
+        nativeBtn.hidden = false;
+        nativeBtn.onclick = () => navigator.share({ title: "Partage share", url }).catch(() => { /* annulé par l'utilisateur */ });
+      }
       form.hidden = true;
       document.getElementById("done").hidden = false;
     } catch (err) {

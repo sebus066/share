@@ -17,10 +17,10 @@ services:
       # Adresse mise dans les liens de partage. Obligatoire avec Docker :
       # dans un conteneur, l'application ne voit pas l'IP réelle du serveur.
       # Derrière nginx : https://share.example.com
-      SHARE_BASE_URL: "http://IP-DU-SERVEUR:8080"
+      SHARE_BASE_URL: "https://share.sebdg.fr"
       # Passez ces deux réglages à "true" derrière nginx en HTTPS.
-      SHARE_SECURE_COOKIES: "false"
-      SHARE_TRUST_PROXY: "false"
+      SHARE_SECURE_COOKIES: "true"
+      SHARE_TRUST_PROXY: "true"
       # Taille maximale d'un partage en Mo ; vide = illimitée.
       SHARE_MAX_SIZE_MB: ""
       # Espace disque toujours laissé libre, en Mo (512 par défaut).

@@ -323,23 +323,89 @@
       );
       return svg;
     }
+    return fileIcon(item.name);
+  }
+
+  // Types de fichiers : couleur, pictogramme et étiquette d'extension, comme un gestionnaire de fichiers.
+  const KINDS = {
+    pdf: { color: "#d93025" },
+    word: { color: "#1a73e8" },
+    excel: { color: "#188038" },
+    ppt: { color: "#d24726" },
+    image: { color: "#8e24aa", glyph: "image" },
+    video: { color: "#c2185b", glyph: "play" },
+    audio: { color: "#00838f", glyph: "note" },
+    archive: { color: "#b06000", glyph: "zip" },
+    text: { color: "#5f6368", glyph: "lines" },
+    code: { color: "#3c4043", glyph: "code" },
+    other: { color: "#5f6368" },
+  };
+  const EXT_KIND = {
+    pdf: "pdf",
+    doc: "word", docx: "word", odt: "word", rtf: "word",
+    xls: "excel", xlsx: "excel", ods: "excel", csv: "excel",
+    ppt: "ppt", pptx: "ppt", odp: "ppt",
+    jpg: "image", jpeg: "image", png: "image", gif: "image", webp: "image", heic: "image", bmp: "image", svg: "image",
+    mp4: "video", mov: "video", mkv: "video", avi: "video", webm: "video",
+    mp3: "audio", wav: "audio", flac: "audio", m4a: "audio", ogg: "audio", aac: "audio",
+    zip: "archive", rar: "archive", "7z": "archive", tar: "archive", gz: "archive",
+    txt: "text", md: "text", log: "text",
+    js: "code", ts: "code", py: "code", rs: "code", html: "code", css: "code", json: "code", xml: "code", sh: "code",
+  };
+
+  /** Pictogramme posé sur la page, dans la zone blanche au-dessus de l'étiquette. */
+  function fileGlyph(name, color) {
+    const g = svgEl("g");
+    const add = (tag, attrs) => g.append(svgEl(tag, attrs));
+    switch (name) {
+      case "image":
+        add("path", { d: "M24 58L40 40L52 52L58 46L72 58Z", fill: color });
+        add("circle", { cx: 62, cy: 40, r: 4, fill: color });
+        break;
+      case "play":
+        add("path", { d: "M42 38V60L62 49Z", fill: color });
+        break;
+      case "note":
+        add("rect", { x: 50, y: 36, width: 4, height: 22, fill: color });
+        add("circle", { cx: 45, cy: 60, r: 5, fill: color });
+        add("path", { d: "M54 36Q66 42 60 52", fill: "none", stroke: color, "stroke-width": 3 });
+        break;
+      case "zip":
+        [36, 43, 50].forEach((y, i) => add("rect", { x: 42, y, width: 12, height: 5, fill: i % 2 ? "#fffdf8" : color, stroke: color, "stroke-width": 1 }));
+        break;
+      case "lines":
+        [38, 46, 54].forEach((y) => add("rect", { x: 30, y, width: 36, height: 3, rx: 1.5, fill: color }));
+        break;
+      case "code":
+        add("path", { d: "M40 38L30 48L40 58M56 38L66 48L56 58", fill: "none", stroke: color, "stroke-width": 3, "stroke-linecap": "round", "stroke-linejoin": "round" });
+        break;
+      default:
+        break;
+    }
+    return g;
+  }
+
+  function fileIcon(name) {
     const svg = svgEl("svg", { viewBox: "0 0 96 112", class: "icon-art" });
+    const m = /\.([^.]{1,5})$/.exec(name);
+    const ext = m && m.index > 0 ? m[1].toLowerCase() : "";
+    const kind = KINDS[EXT_KIND[ext] || "other"];
     svg.append(
-      svgEl("path", {
-        d: "M10 4H62L86 28V104Q86 108 82 108H10Q6 108 6 104V8Q6 4 10 4Z",
-        fill: "#fffdf8", stroke: "#1d1b16", "stroke-width": 2,
-      }),
+      svgEl("path", { d: "M10 4H62L86 28V104Q86 108 82 108H10Q6 108 6 104V8Q6 4 10 4Z", fill: "#fffdf8", stroke: "#1d1b16", "stroke-width": 2 }),
       svgEl("path", { d: "M62 4V24Q62 28 66 28H86", fill: "#f4f0e6", stroke: "#1d1b16", "stroke-width": 2 }),
     );
-    const m = /\.([^.]{1,5})$/.exec(item.name);
-    if (m && m.index > 0) {
-      const ext = m[1].toUpperCase();
-      const t = svgEl("text", {
-        x: 48, y: 86, "text-anchor": "middle", "font-family": "ui-sans-serif, system-ui, sans-serif",
-        "font-size": ext.length > 3 ? 13 : 17, "font-weight": 700, fill: "#1d1b16",
-      });
-      t.textContent = ext;
-      svg.append(t);
+    if (kind.glyph) svg.append(fileGlyph(kind.glyph, kind.color));
+    if (ext) {
+      const label = ext.toUpperCase();
+      svg.append(
+        svgEl("rect", { x: 14, y: 66, width: 68, height: 24, rx: 4, fill: kind.color }),
+        svgEl("text", {
+          x: 48, y: 83, "text-anchor": "middle", fill: "#ffffff", "font-weight": 700,
+          "font-family": "ui-sans-serif, system-ui, sans-serif",
+          "font-size": label.length > 5 ? 11 : label.length > 3 ? 13 : 16,
+        }),
+      );
+      svg.lastChild.textContent = label;
     }
     return svg;
   }
