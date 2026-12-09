@@ -26,6 +26,11 @@ impl Nav {
     pub fn base_url(&self) -> &'static str {
         BASE_URL.get().map(String::as_str).unwrap_or("")
     }
+
+    /// Version of the program, from Cargo.toml (shown in the footer).
+    pub fn version(&self) -> &'static str {
+        env!("CARGO_PKG_VERSION")
+    }
 }
 
 static BASE_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
