@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Cloud partagé{% endblock %}
+{% block nav_plain %}aria-current="page"{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Non chiffré · partageable</p>
+    <h1>Cloud partagé</h1>
+  </div>
+</div>
+<p id="plain-error" class="error" role="alert" hidden></p>
+
+<section class="card plain-card">
+  <nav class="plain-path" id="plain-path" aria-label="Emplacement"></nav>
+  <div class="plain-toolbar">
+    <button type="button" class="btn btn-small" id="plain-new-folder">+ Nouveau dossier</button>
+    <label class="btn btn-small" id="plain-upload-label">Importer<input type="file" id="plain-file" multiple hidden></label>
+    <button type="button" class="btn btn-small btn-ghost" id="plain-share" hidden>Partager…</button>
+  </div>
+  <ul class="plain-list" id="plain-list" aria-label="Contenu du dossier"></ul>
+  <p class="muted small" id="plain-empty" hidden>Ce dossier est vide.</p>
+</section>
+
+<div id="plain-share-dialog" class="preview" role="dialog" aria-modal="true" aria-labelledby="plain-share-title" hidden>
+  <div class="preview-bar">
+    <span id="plain-share-title">Partager le dossier</span>
+    <button type="button" class="btn btn-small" id="plain-share-close">Fermer</button>
+  </div>
+  <div class="preview-body plain-share-body">
+    <form id="plain-share-form" class="plain-share-form">
+      <label>Nom d'utilisateur ou adresse e-mail
+        <input type="text" id="plain-share-ident" required autocomplete="off" placeholder="alice ou bob@exemple.fr">
+      </label>
+      <label>Droit
+        <select id="plain-share-role">
+          <option value="read">Lecture seule</option>
+          <option value="write">Lecture et modification</option>
+        </select>
+      </label>
+      <button type="submit" class="btn">Partager</button>
+    </form>
+    <p class="small" id="plain-share-result" hidden></p>
+    <h2 class="plain-members-title">Personnes qui ont accès</h2>
+    <ul class="plain-members" id="plain-members"></ul>
+  </div>
+</div>
+
+<div id="plain-menu" class="drive-menu" role="menu" hidden></div>
+<script src="/static/plain.js"></script>
+{% endblock %}

@@ -22,9 +22,9 @@ use crate::{
     views::{InvitePage, Nav, render, render_with_status},
 };
 
-const INVITE_SECONDS: i64 = 14 * 24 * 60 * 60;
+pub(crate) const INVITE_SECONDS: i64 = 14 * 24 * 60 * 60;
 /// Nombre maximal d'invitations créées par un compte en 24 heures.
-const DAILY_LIMIT: i64 = 50;
+pub(crate) const DAILY_LIMIT: i64 = 50;
 /// Même borne que pour les clés de partage du cloud.
 const MAX_BLOB: usize = 512;
 

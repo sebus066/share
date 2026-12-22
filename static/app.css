@@ -1184,3 +1184,29 @@ body.shell main { border: 0; border-radius: 16px 0 0 0; box-shadow: none; backgr
   body.shell .page-head { flex-direction: column; align-items: flex-start; gap: 10px; }
   body.shell h1 { font-size: 20px; }
 }
+
+/* Cloud partagé : fichiers en clair */
+.plain-card { padding: 1rem 1.25rem; }
+.plain-path { margin-bottom: .75rem; font-size: 15px; color: var(--ink-soft); }
+.plain-path a { color: var(--accent); text-decoration: none; }
+.plain-path a:hover { text-decoration: underline; }
+.plain-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+.plain-toolbar label.btn { cursor: pointer; }
+.plain-list { list-style: none; margin: 0; padding: 0; }
+.plain-row { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; padding: .6rem 0; border-top: 1px solid var(--line); }
+.plain-row .plain-name { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+.plain-row .plain-meta { flex: 1 1 100%; }
+.plain-row .btn { flex: none; }
+.btn.danger { color: #c5221f; }
+.plain-share-body { display: flex; flex-direction: column; gap: 1rem; align-items: stretch; overflow: auto; }
+.plain-share-form { display: grid; gap: .75rem; max-width: 420px; }
+.plain-share-form label { display: grid; gap: .3rem; font-size: 14px; color: #fffdf8; }
+.plain-share-form input, .plain-share-form select { padding: .5rem .6rem; border-radius: 6px; border: 1px solid #d9d3c4; font: inherit; background: #fffdf8; color: #1d1b16; }
+.plain-members-title { font-size: 16px; color: #fffdf8; margin: 0; }
+.plain-members { list-style: none; margin: 0; padding: 0; color: #fffdf8; }
+.plain-member { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .4rem 0; border-bottom: 1px solid rgba(255,253,248,.15); }
+.plain-member > span { flex: 1 1 200px; overflow-wrap: anywhere; }
+.plain-member select { padding: .3rem .4rem; border-radius: 6px; font: inherit; }
+.plain-invite-url { width: 100%; margin-top: .4rem; padding: .4rem .5rem; border-radius: 6px; font: 13px ui-monospace, Menlo, monospace; }
+.plain-row a.btn { color: var(--accent); text-decoration: none; }
+.plain-row a.btn:hover { text-decoration: underline; }

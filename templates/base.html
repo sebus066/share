@@ -27,6 +27,7 @@
       <a href="/partages" {% block nav_partages %}{% endblock %}><span class="ic" aria-hidden="true">▤</span>Mes partages</a>
       <a href="/new" {% block nav_envoyer %}{% endblock %}><span class="ic" aria-hidden="true">⇪</span>Envoyer des fichiers</a>
       <a href="/cloud" {% block nav_cloud %}{% endblock %}><span class="ic" aria-hidden="true">☁</span>Cloud chiffré</a>
+      <a href="/cloud-partage" {% block nav_plain %}{% endblock %}><span class="ic" aria-hidden="true">⇄</span>Cloud partagé</a>
       <hr>
       <a href="/profil" {% block nav_profil %}{% endblock %}><span class="ic" aria-hidden="true">⚙</span>Mon profil</a>
       {% if nav.is_admin %}<a href="/admin" {% block nav_admin %}{% endblock %}><span class="ic" aria-hidden="true">⛨</span>Administration</a>{% endif %}

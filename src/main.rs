@@ -7,6 +7,7 @@ mod reset;
 mod disk;
 mod drive;
 mod invites;
+mod plain;
 mod ratelimit;
 mod shares;
 mod util;
@@ -244,6 +245,19 @@ pub fn router(state: AppState) -> Router {
         .route("/api/drive/versions/{vid}", get(drive::api_version_download).put(drive::api_version_chunk))
         .route("/api/drive/versions/{vid}/complete", post(drive::api_version_complete))
         .route("/api/drive/versions/{vid}/delete", post(drive::api_version_delete))
+        // Cloud partagé (fichiers en clair, séparé du cloud chiffré)
+        .route("/cloud-partage", get(plain::page))
+        .route("/static/plain.js", get(|| static_file("text/javascript", include_str!("../static/plain.js"))))
+        .route("/api/plain/list", get(plain::api_list))
+        .route("/api/plain/folders", post(plain::api_folder_create))
+        .route("/api/plain/folders/{id}/rename", post(plain::api_folder_rename))
+        .route("/api/plain/folders/{id}/delete", post(plain::api_folder_delete))
+        .route("/api/plain/folders/{id}/members", get(plain::api_members_list).post(plain::api_member_add))
+        .route("/api/plain/members/{id}/role", post(plain::api_member_role))
+        .route("/api/plain/members/{id}/delete", post(plain::api_member_delete))
+        .route("/api/plain/files", post(plain::api_upload))
+        .route("/api/plain/files/{id}", get(plain::api_download))
+        .route("/api/plain/files/{id}/delete", post(plain::api_file_delete))
         .route("/admin", get(admin::page))
         .route("/admin/users", post(admin::create_user))
         .route("/admin/users/{uid}/delete", post(admin::delete_user))

@@ -100,6 +100,12 @@ pub struct DrivePage {
 }
 
 #[derive(Template)]
+#[template(path = "plain.html")]
+pub struct PlainPage {
+    pub nav: Nav,
+}
+
+#[derive(Template)]
 #[template(path = "home.html")]
 pub struct HomePage {
     pub nav: Nav,
