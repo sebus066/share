@@ -1180,7 +1180,8 @@
       $("preview-frame").src = previewUrl;
       $("preview-frame").hidden = false;
     } else {
-      previewUrl = URL.createObjectURL(blob);
+      // Sans ce type, le navigateur affiche un PDF comme du texte brut.
+      previewUrl = URL.createObjectURL(kind === "pdf" ? new Blob([blob], { type: "application/pdf" }) : blob);
       const el = { image: "preview-img", pdf: "preview-frame", audio: "preview-audio", video: "preview-video" }[kind];
       if (kind === "pdf") {
         $("preview-frame").removeAttribute("sandbox");

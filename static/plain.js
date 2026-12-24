@@ -76,22 +76,206 @@
     });
   }
 
-  function row(name, meta, actions) {
+  // ---- Affichage : liste, icônes ou liste simplifiée ----
+
+  function pref(name, fallback, allowed) {
+    try {
+      const v = localStorage.getItem("plain-" + name);
+      return allowed.includes(v) ? v : fallback;
+    } catch { return fallback; }
+  }
+  function savePref(name, value) {
+    try { localStorage.setItem("plain-" + name, value); } catch { /* stockage désactivé */ }
+  }
+
+  let layout = pref("layout", "list", ["list", "icons", "compact"]);
+  let sort = pref("sort", "name", ["name", "date", "size"]);
+  let thumbsOn = pref("thumbs", "on", ["on", "off"]) === "on";
+  let listing = { folders: [], files: [] };
+
+  const collator = new Intl.Collator("fr", { numeric: true, sensitivity: "base" });
+  const plainText = (t) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const SORTS = {
+    name: (a, b) => collator.compare(a.name, b.name),
+    date: (a, b) => b.created_at - a.created_at,
+    size: (a, b) => b.size - a.size,
+  };
+
+  const run = (fn) => Promise.resolve().then(fn).catch((err) => showError(err.message));
+
+  function row(kind, item, meta, entries, onOpen) {
     const li = document.createElement("li");
     li.className = "plain-row";
+    const main = document.createElement("button");
+    main.type = "button";
+    main.className = "plain-main";
+    main.title = item.name;
+    const icon = document.createElement("span");
+    icon.className = "plain-icon";
+    icon.append(PlainViewer.icon({ kind, name: item.name }));
     const title = document.createElement("span");
     title.className = "plain-name";
-    title.textContent = name;
+    title.textContent = item.name;
     const info = document.createElement("span");
     info.className = "plain-meta muted small";
     info.textContent = meta;
-    li.append(title, info, ...actions);
+    main.append(icon, title, info);
+    main.addEventListener("click", () => run(onOpen));
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "icon-btn plain-more";
+    more.textContent = "⋯";
+    more.setAttribute("aria-label", `Actions pour ${item.name}`);
+    more.setAttribute("aria-haspopup", "menu");
+    more.addEventListener("click", (e) => { e.stopPropagation(); openMenu(entries, more); });
+    li.addEventListener("contextmenu", (e) => { e.preventDefault(); openMenu(entries, more, e); });
+    li.append(main, more);
     return li;
+  }
+
+  function closeMenu() { $("plain-menu").hidden = true; }
+
+  function openMenu(entries, anchor, point = null) {
+    const menu = $("plain-menu");
+    menu.replaceChildren();
+    for (const [label, action, danger] of entries) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "menuitem");
+      b.className = "drive-menu-item" + (danger ? " danger" : "");
+      b.textContent = label;
+      b.addEventListener("click", () => { closeMenu(); run(action); });
+      menu.append(b);
+    }
+    menu.hidden = false;
+    const r = anchor.getBoundingClientRect();
+    const x = point ? point.clientX : r.right - menu.offsetWidth;
+    const y = point ? point.clientY : r.bottom + 4;
+    menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + scrollX}px`;
+    menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + scrollY}px`;
+    menu.firstChild.focus();
+  }
+
+  // Vignettes : chargées une à une, seulement pour ce qui est visible à l'écran.
+  const THUMB_MAX_BYTES = 25 * 1024 * 1024;
+  const thumbs = new Map(); // id de fichier -> URL, ou null si illisible
+  const waiting = new Map(); // élément affiché -> fichier
+  let filling = false;
+  let heicOk = true; // seul Safari lit les photos HEIC de l'iPhone
+  const seen = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      seen.unobserve(e.target);
+      waiting.set(e.target, e.target.plainFile);
+    }
+    fillThumbs();
+  }, { rootMargin: "150px" });
+
+  async function thumbFor(file) {
+    if (thumbs.has(file.id)) return thumbs.get(file.id);
+    const heic = /\.hei[cf]$/i.test(file.name);
+    if (heic && !heicOk) return null;
+    let url = null;
+    const res = await fetch(`/api/plain/files/${file.id}`, { credentials: "same-origin" });
+    if (!res.ok) return null;
+    try {
+      const bitmap = await createImageBitmap(await res.blob());
+      const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      url = URL.createObjectURL(await new Promise((ok) => canvas.toBlob(ok, "image/webp", 0.8)));
+    } catch {
+      if (heic) heicOk = false;
+    }
+    thumbs.set(file.id, url);
+    return url;
+  }
+
+  async function fillThumbs() {
+    if (filling) return;
+    filling = true;
+    while (waiting.size) {
+      const [el, file] = waiting.entries().next().value;
+      waiting.delete(el);
+      if (!el.isConnected || !thumbsOn) continue;
+      const url = await thumbFor(file).catch(() => null);
+      if (!url || !el.isConnected || !thumbsOn) continue;
+      const img = document.createElement("img");
+      img.alt = "";
+      img.src = url;
+      el.replaceChildren(img);
+    }
+    filling = false;
+  }
+
+  function enterFolder(f) {
+    path.push({ id: f.id, name: f.name });
+    $("plain-search").value = "";
+    return load();
+  }
+
+  function saveFile(file) {
+    const a = document.createElement("a");
+    a.href = `/api/plain/files/${file.id}`;
+    a.download = file.name;
+    a.click();
+  }
+
+  async function openFile(file) {
+    if (!PlainViewer.kindOf(file)) return saveFile(file);
+    showError("");
+    const res = await fetch(`/api/plain/files/${file.id}`, { credentials: "same-origin" });
+    if (!res.ok) throw new Error(`Lecture impossible (erreur ${res.status}).`);
+    await PlainViewer.open(file, await res.blob());
+  }
+
+  function render() {
+    const query = plainText($("plain-search").value.trim());
+    const matches = (x) => plainText(x.name).includes(query);
+    const folders = listing.folders.filter(matches).sort(SORTS.name);
+    const files = listing.files.filter(matches).sort(SORTS[sort]);
+    const list = $("plain-list");
+    seen.disconnect();
+    waiting.clear();
+    closeMenu();
+    list.className = "plain-list " + layout;
+    list.replaceChildren();
+    for (const f of folders) {
+      const entries = [["Ouvrir", () => enterFolder(f)]];
+      if (f.role === "owner") entries.push(["Partager…", () => openShare({ folder: f.id, name: f.name })]);
+      if (f.role !== "read") entries.push(["Renommer…", () => renameFolder(f)]);
+      if (f.role === "owner") entries.push(["Supprimer…", () => deleteFolder(f), true]);
+      const meta = f.owner && f.role !== "owner" ? `Partagé par ${f.owner} · ${ROLE_LABEL[f.role]}` : ROLE_LABEL[f.role];
+      list.append(row("folder", f, layout === "compact" ? "" : meta, entries, () => enterFolder(f)));
+    }
+    for (const file of files) {
+      const entries = [];
+      if (PlainViewer.kindOf(file)) entries.push(["Aperçu", () => openFile(file)]);
+      entries.push(["Télécharger", () => saveFile(file)]);
+      if (file.role === "owner") entries.push(["Créer un lien…", () => openShare({ file: file.id, name: file.name })]);
+      if (file.role !== "read") entries.push(["Supprimer…", () => deleteFile(file), true]);
+      const meta = layout === "compact" ? fmtSize(file.size) : `${fmtSize(file.size)} · ${fmtDate(file.created_at)}`;
+      const li = row("file", file, meta, entries, () => openFile(file));
+      if (thumbsOn && layout !== "compact" && file.size <= THUMB_MAX_BYTES && PlainViewer.isImage(file.name)) {
+        const icon = li.querySelector(".plain-icon");
+        icon.plainFile = file;
+        seen.observe(icon);
+      }
+      list.append(li);
+    }
+    const empty = $("plain-empty");
+    empty.hidden = folders.length + files.length > 0;
+    empty.textContent = query ? "Aucun résultat dans ce dossier." : "Ce dossier est vide.";
   }
 
   async function load() {
     showError("");
-    const data = await api(path.at(-1).id ? `/api/plain/list?folder=${encodeURIComponent(path.at(-1).id)}` : "/api/plain/list");
+    const here = path.at(-1);
+    const data = await api(here.id ? `/api/plain/list?folder=${encodeURIComponent(here.id)}` : "/api/plain/list");
+    if (here !== path.at(-1)) return; // un autre dossier a été ouvert entre-temps
     current = { folder: data.folder, role: data.folder ? data.folder.role : null };
     renderPath();
     // À la racine, on crée ses propres dossiers ; dans un dossier, il faut le droit de modification.
@@ -99,36 +283,8 @@
     $("plain-new-folder").hidden = !canWrite;
     $("plain-upload-label").hidden = !canWrite;
     $("plain-share").hidden = current.role !== "owner";
-
-    const list = $("plain-list");
-    list.replaceChildren();
-    for (const f of data.folders) {
-      const actions = [button("Ouvrir", () => {
-        path.push({ id: f.id, name: f.name });
-        load().catch((err) => showError(err.message));
-      })];
-      if (f.role === "owner") {
-        actions.push(button("Renommer", () => renameFolder(f)));
-        actions.push(button("Supprimer", () => deleteFolder(f), "danger"));
-      } else if (f.role === "write") {
-        actions.push(button("Renommer", () => renameFolder(f)));
-      }
-      const meta = f.owner && f.role !== "owner" ? `Partagé par ${f.owner} · ${ROLE_LABEL[f.role]}` : ROLE_LABEL[f.role];
-      list.append(row("📁 " + f.name, meta, actions));
-    }
-    for (const file of data.files) {
-      const link = document.createElement("a");
-      link.className = "btn btn-small btn-ghost";
-      link.href = `/api/plain/files/${file.id}`;
-      link.textContent = "Télécharger";
-      link.setAttribute("download", "");
-      const actions = [link];
-      if (file.role === "owner" || file.role === "write") {
-        actions.push(button("Supprimer", () => deleteFile(file), "danger"));
-      }
-      list.append(row(file.name, `${fmtSize(file.size)} · ${fmtDate(file.created_at)}`, actions));
-    }
-    $("plain-empty").hidden = data.folders.length + data.files.length > 0;
+    listing = data;
+    render();
   }
 
   async function newFolder() {
@@ -157,37 +313,158 @@
     await load();
   }
 
-  async function uploadFiles(files) {
-    const folder = path.at(-1).id;
-    for (const file of files) {
+  // ---- Envoi, avec progression ----
+
+  let sending = null; // requête en cours
+
+  function sendFile(file, folder, onProgress) {
+    return new Promise((resolve, reject) => {
       const q = new URLSearchParams({ name: file.name });
       if (folder) q.set("folder", folder);
-      await api(`/api/plain/files?${q}`, { method: "POST", body: file });
+      const xhr = new XMLHttpRequest();
+      sending = xhr;
+      xhr.open("POST", `/api/plain/files?${q}`);
+      xhr.setRequestHeader("X-CSRF-Token", csrf);
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) return resolve();
+        let message = xhr.status === 413 ? "fichier trop gros pour le serveur" : `erreur ${xhr.status}`;
+        try { message = JSON.parse(xhr.responseText).error || message; } catch { /* réponse du proxy */ }
+        reject(new Error(message));
+      };
+      xhr.onerror = () => reject(new Error("connexion interrompue"));
+      xhr.onabort = () => reject(new DOMException("Annulé", "AbortError"));
+      xhr.send(file);
+    });
+  }
+
+  async function uploadFiles(files) {
+    if (!files.length) return;
+    if (sending) throw new Error("Un envoi est déjà en cours.");
+    const folder = path.at(-1).id;
+    const failed = [];
+    $("plain-progress").hidden = false;
+    try {
+      for (const [i, file] of files.entries()) {
+        const show = (p) => {
+          $("plain-progress-text").textContent = `${file.name} · ${i + 1} sur ${files.length} · ${Math.round(p * 100)} %`;
+          $("plain-progress-bar").value = p * 100;
+        };
+        show(0);
+        try {
+          await sendFile(file, folder, show);
+        } catch (err) {
+          if (err.name === "AbortError") break;
+          failed.push(`${file.name} (${err.message})`);
+        }
+      }
+    } finally {
+      sending = null;
+      $("plain-progress").hidden = true;
     }
     await load();
+    if (failed.length) throw new Error(`Non envoyé : ${failed.join(", ")}`);
   }
 
-  // ---- Partage ----
+  // ---- Partage : lien public ou accès avec un compte ----
 
-  function openShare() {
-    $("plain-share-dialog").hidden = false;
+  let target = null; // { folder | file, name }
+  let outgoing = null; // { text, url }
+
+  function shareError(message) {
+    $("plain-share-error").textContent = message;
+    $("plain-share-error").hidden = !message;
+  }
+  const runShare = (fn) => {
+    shareError("");
+    return Promise.resolve().then(fn).catch((err) => shareError(err.message));
+  };
+
+  function setShareTab(byLink) {
+    $("plain-tab-link").setAttribute("aria-pressed", String(byLink));
+    $("plain-tab-account").setAttribute("aria-pressed", String(!byLink));
+    $("plain-link-form").hidden = !byLink;
+    $("plain-account").hidden = byLink;
+    $("plain-people").hidden = byLink;
     $("plain-share-result").hidden = true;
-    $("plain-share-ident").focus();
-    loadMembers().catch((err) => showError(err.message));
+    shareError("");
+    if (!byLink) runShare(loadMembers);
   }
 
-  function closeShare() {
-    $("plain-share-dialog").hidden = true;
+  function openShare(what) {
+    target = what;
+    $("plain-share-title").textContent = `Partager « ${what.name} »`;
+    $("plain-share-tabs").hidden = !what.folder; // un fichier seul ne se partage que par lien
+    $("plain-link-help").textContent = "La personne ouvre le lien et télécharge, sans créer de compte. "
+      + (what.folder ? "C'est une copie du dossier à cet instant : les fichiers ajoutés ensuite n'y seront pas." : "C'est une copie du fichier.")
+      + " Pour supprimer le lien : page « Mes partages ».";
+    $("plain-link-form").reset();
+    $("plain-share-form").reset();
+    $("plain-members").replaceChildren();
+    setShareTab(true);
+    $("plain-share-dialog").hidden = false;
+    $("plain-link-pass").focus();
+  }
+
+  function closeShare() { $("plain-share-dialog").hidden = true; }
+
+  function showResult(message, url, text) {
+    outgoing = { text, url };
+    $("plain-result-text").textContent = message;
+    $("plain-result-url").value = url;
+    $("plain-result-send").hidden = !navigator.share;
+    $("plain-result-copy").textContent = "Copier le lien";
+    $("plain-share-result").hidden = false;
+    $("plain-share-result").scrollIntoView({ block: "nearest" });
+  }
+
+  async function linkSubmit() {
+    const password = $("plain-link-pass").value.trim();
+    const expiry = $("plain-link-expiry");
+    const { name, folder, file } = target;
+    const button = $("plain-link-form").querySelector("button");
+    $("plain-share-result").hidden = true;
+    button.disabled = true;
+    try {
+      const { url } = await api("/api/plain/links", {
+        method: "POST",
+        body: { folder, file, password: password || null, expires_in: expiry.value ? Number(expiry.value) : null },
+      });
+      let text = `Voici « ${name} » à télécharger`;
+      if (expiry.value) text += ` (lien valable ${expiry.selectedOptions[0].textContent})`;
+      if (password) text += ", protégé par un mot de passe";
+      showResult(password ? "Le lien est prêt. Le mot de passe n'est pas dans le message : donnez-le à part." : "Le lien est prêt.", url, text);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function accessResult(message) {
+    showResult(message, `${location.origin}/cloud-partage`, `Voici l'accès au dossier « ${target.name} », à retrouver dans le Cloud partagé`);
+  }
+
+  async function giveAccess(identifier, role) {
+    const data = await api(`/api/plain/folders/${target.folder}/members`, { method: "POST", body: { identifier, role } });
+    if (data.status === "added") {
+      accessResult(`${data.username} a maintenant accès à ce dossier.`);
+    } else {
+      showResult(
+        `Invitation créée pour ${data.email}. Envoyez-lui ce lien pour créer son compte. Il est valable 14 jours.`,
+        data.url,
+        `Voici l'accès au dossier « ${target.name} ». Lien pour créer le compte, valable 14 jours`,
+      );
+    }
   }
 
   async function loadMembers() {
-    const folder = path.at(-1).id;
+    const folder = target.folder;
     const data = await api(`/api/plain/folders/${folder}/members`);
+    if (target.folder !== folder) return;
     const ul = $("plain-members");
     ul.replaceChildren();
     if (!data.members.length) {
       const li = document.createElement("li");
-      li.className = "muted small";
+      li.className = "small";
       li.textContent = "Personne pour l'instant.";
       ul.append(li);
     }
@@ -197,6 +474,7 @@
       const label = document.createElement("span");
       label.textContent = m.label + (m.pending ? " (invitation en attente)" : "");
       const select = document.createElement("select");
+      select.setAttribute("aria-label", `Droit de ${m.label}`);
       for (const [value, text] of [["read", "Lecture seule"], ["write", "Modification"]]) {
         const opt = document.createElement("option");
         opt.value = value;
@@ -204,57 +482,91 @@
         opt.selected = m.role === value;
         select.append(opt);
       }
-      select.addEventListener("change", () =>
-        api(`/api/plain/members/${m.id}/role`, { method: "POST", body: { role: select.value } }).catch((err) => showError(err.message)),
-      );
-      const remove = button("Retirer", async () => {
-        await api(`/api/plain/members/${m.id}/delete`, { method: "POST" });
-        await loadMembers();
+      select.addEventListener("change", () => runShare(async () => {
+        try {
+          await api(`/api/plain/members/${m.id}/role`, { method: "POST", body: { role: select.value } });
+        } finally {
+          await loadMembers();
+        }
+      }));
+      // Le serveur ne garde pas le lien d'une invitation : on la remplace par une nouvelle.
+      const send = m.pending
+        ? button("Nouveau lien", () => runShare(async () => {
+            await api(`/api/plain/members/${m.id}/delete`, { method: "POST" });
+            try { await giveAccess(m.label, m.role); } finally { await loadMembers(); }
+          }))
+        : button("Envoyer le lien…", () => accessResult(`Lien du Cloud partagé pour ${m.label}.`));
+      const remove = button("Retirer", () => {
+        if (!confirm(`Retirer l'accès de ${m.label} ?`)) return;
+        runShare(async () => {
+          await api(`/api/plain/members/${m.id}/delete`, { method: "POST" });
+          await loadMembers();
+        });
       }, "danger");
-      li.append(label, select, remove);
+      li.append(label, select, send, remove);
       ul.append(li);
     }
   }
 
-  async function shareSubmit(e) {
-    e.preventDefault();
-    const result = $("plain-share-result");
-    result.hidden = true;
-    const identifier = $("plain-share-ident").value.trim();
-    const role = $("plain-share-role").value;
+  async function shareSubmit() {
+    $("plain-share-result").hidden = true;
+    await giveAccess($("plain-share-ident").value.trim(), $("plain-share-role").value);
+    $("plain-share-ident").value = "";
+    await loadMembers();
+  }
+
+  async function copyResult() {
     try {
-      const data = await api(`/api/plain/folders/${path.at(-1).id}/members`, { method: "POST", body: { identifier, role } });
-      $("plain-share-ident").value = "";
-      result.hidden = false;
-      result.replaceChildren();
-      if (data.status === "added") {
-        result.textContent = `${data.username} a maintenant accès à ce dossier.`;
-      } else {
-        result.append(`Invitation envoyée à ${data.email}. Donnez-lui ce lien pour créer son compte : `);
-        const input = document.createElement("input");
-        input.readOnly = true;
-        input.value = data.url;
-        input.className = "plain-invite-url";
-        input.addEventListener("focus", () => input.select());
-        result.append(input);
-      }
-      await loadMembers();
-    } catch (err) {
-      showError(err.message);
+      await navigator.clipboard.writeText(outgoing.url);
+    } catch {
+      $("plain-result-url").select(); // sans HTTPS, le presse-papiers est refusé
+      if (!document.execCommand("copy")) throw new Error("Copie impossible : sélectionnez le lien à la main.");
     }
+    $("plain-result-copy").textContent = "Copié";
   }
 
   // ---- Branchements ----
 
-  $("plain-new-folder").addEventListener("click", () => newFolder().catch((err) => showError(err.message)));
+  $("plain-new-folder").addEventListener("click", () => run(newFolder));
   $("plain-file").addEventListener("change", (e) => {
     const files = [...e.target.files];
     e.target.value = "";
-    uploadFiles(files).catch((err) => showError(err.message));
+    run(() => uploadFiles(files));
   });
-  $("plain-share").addEventListener("click", openShare);
+  $("plain-progress-cancel").addEventListener("click", () => { if (sending) sending.abort(); });
+
+  $("plain-layout").value = layout;
+  $("plain-sort").value = sort;
+  $("plain-thumbs").checked = thumbsOn;
+  $("plain-search").addEventListener("input", render);
+  $("plain-layout").addEventListener("change", (e) => { layout = e.target.value; savePref("layout", layout); render(); });
+  $("plain-sort").addEventListener("change", (e) => { sort = e.target.value; savePref("sort", sort); render(); });
+  $("plain-thumbs").addEventListener("change", (e) => {
+    thumbsOn = e.target.checked;
+    savePref("thumbs", thumbsOn ? "on" : "off");
+    render();
+  });
+
+  $("plain-share").addEventListener("click", () => openShare({ folder: path.at(-1).id, name: path.at(-1).name }));
   $("plain-share-close").addEventListener("click", closeShare);
-  $("plain-share-form").addEventListener("submit", shareSubmit);
+  $("plain-tab-link").addEventListener("click", () => setShareTab(true));
+  $("plain-tab-account").addEventListener("click", () => setShareTab(false));
+  $("plain-link-form").addEventListener("submit", (e) => { e.preventDefault(); runShare(linkSubmit); });
+  $("plain-share-form").addEventListener("submit", (e) => { e.preventDefault(); runShare(shareSubmit); });
+  $("plain-result-url").addEventListener("focus", (e) => e.target.select());
+  $("plain-result-copy").addEventListener("click", () => runShare(copyResult));
+  $("plain-result-send").addEventListener("click", () => runShare(() =>
+    navigator.share(outgoing).catch((err) => { if (err.name !== "AbortError") throw err; })));
+
+  $("preview-close").addEventListener("click", () => PlainViewer.close());
+  document.addEventListener("click", (e) => { if (!$("plain-menu").contains(e.target)) closeMenu(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!$("plain-menu").hidden) closeMenu();
+    else if (!$("preview").hidden) PlainViewer.close();
+    else closeShare();
+  });
+  window.addEventListener("scroll", closeMenu, { passive: true });
 
   load().catch((err) => showError(err.message));
 })();

@@ -17,8 +17,27 @@
     <label class="btn btn-small" id="plain-upload-label">Importer<input type="file" id="plain-file" multiple hidden></label>
     <button type="button" class="btn btn-small btn-ghost" id="plain-share" hidden>Partager…</button>
   </div>
+  <div class="plain-toolbar plain-view">
+    <input type="search" id="plain-search" placeholder="Rechercher dans ce dossier" aria-label="Rechercher dans ce dossier">
+    <select id="plain-layout" aria-label="Affichage">
+      <option value="list">Liste</option>
+      <option value="icons">Icônes</option>
+      <option value="compact">Liste simplifiée</option>
+    </select>
+    <select id="plain-sort" aria-label="Trier les fichiers par">
+      <option value="name">Trier par nom</option>
+      <option value="date">Récents d'abord</option>
+      <option value="size">Gros d'abord</option>
+    </select>
+    <label class="plain-check"><input type="checkbox" id="plain-thumbs"> Vignettes</label>
+  </div>
+  <div id="plain-progress" class="plain-progress" hidden>
+    <span id="plain-progress-text" class="small" role="status"></span>
+    <progress id="plain-progress-bar" max="100" value="0"></progress>
+    <button type="button" class="btn btn-small btn-ghost" id="plain-progress-cancel">Annuler</button>
+  </div>
   <ul class="plain-list" id="plain-list" aria-label="Contenu du dossier"></ul>
-  <p class="muted small" id="plain-empty" hidden>Ce dossier est vide.</p>
+  <p class="muted small" id="plain-empty" hidden></p>
 </section>
 
 <div id="plain-share-dialog" class="preview" role="dialog" aria-modal="true" aria-labelledby="plain-share-title" hidden>
@@ -27,24 +46,74 @@
     <button type="button" class="btn btn-small" id="plain-share-close">Fermer</button>
   </div>
   <div class="preview-body plain-share-body">
-    <form id="plain-share-form" class="plain-share-form">
-      <label>Nom d'utilisateur ou adresse e-mail
-        <input type="text" id="plain-share-ident" required autocomplete="off" placeholder="alice ou bob@exemple.fr">
+    <p id="plain-share-error" class="error" role="alert" hidden></p>
+    <div class="plain-tabs" id="plain-share-tabs" role="group" aria-label="Mode de partage">
+      <button type="button" class="btn btn-small" id="plain-tab-link" aria-pressed="true">Par lien</button>
+      <button type="button" class="btn btn-small" id="plain-tab-account" aria-pressed="false">Avec un compte</button>
+    </div>
+
+    <form id="plain-link-form" class="plain-share-form">
+      <p class="small" id="plain-link-help"></p>
+      <label>Mot de passe (facultatif)
+        <input type="text" id="plain-link-pass" autocomplete="off" maxlength="200">
       </label>
-      <label>Droit
-        <select id="plain-share-role">
-          <option value="read">Lecture seule</option>
-          <option value="write">Lecture et modification</option>
+      <label>Expire après
+        <select id="plain-link-expiry">
+          <option value="86400">1 jour</option>
+          <option value="604800" selected>7 jours</option>
+          <option value="2592000">30 jours</option>
+          <option value="">Jamais</option>
         </select>
       </label>
-      <button type="submit" class="btn">Partager</button>
+      <button type="submit" class="btn">Créer le lien</button>
     </form>
-    <p class="small" id="plain-share-result" hidden></p>
-    <h2 class="plain-members-title">Personnes qui ont accès</h2>
-    <ul class="plain-members" id="plain-members"></ul>
+
+    <div id="plain-account" hidden>
+      <form id="plain-share-form" class="plain-share-form">
+        <label>Nom d'utilisateur ou adresse e-mail
+          <input type="text" id="plain-share-ident" required autocomplete="off" placeholder="alice ou bob@exemple.fr">
+        </label>
+        <label>Droit
+          <select id="plain-share-role">
+            <option value="read">Lecture seule</option>
+            <option value="write">Modification</option>
+          </select>
+        </label>
+        <button type="submit" class="btn">Partager</button>
+      </form>
+    </div>
+
+    <div id="plain-share-result" class="plain-share-form" role="status" hidden>
+      <p id="plain-result-text"></p>
+      <input type="text" id="plain-result-url" class="plain-invite-url" readonly aria-label="Lien">
+      <div class="plain-toolbar">
+        <button type="button" class="btn btn-small" id="plain-result-send">Envoyer le lien…</button>
+        <button type="button" class="btn btn-small btn-ghost" id="plain-result-copy">Copier le lien</button>
+      </div>
+    </div>
+
+    <section id="plain-people" hidden>
+      <h2 class="plain-members-title">Personnes qui ont accès</h2>
+      <ul class="plain-members" id="plain-members"></ul>
+    </section>
+  </div>
+</div>
+
+<div id="preview" class="preview" role="dialog" aria-modal="true" aria-labelledby="preview-name" hidden>
+  <div class="preview-bar">
+    <span id="preview-name"></span>
+    <button type="button" class="btn btn-small" id="preview-close">Fermer</button>
+  </div>
+  <div class="preview-body">
+    <img id="preview-img" alt="" hidden>
+    <iframe id="preview-frame" title="" hidden></iframe>
+    <pre id="preview-text" hidden></pre>
+    <video id="preview-video" controls hidden></video>
+    <audio id="preview-audio" controls hidden></audio>
   </div>
 </div>
 
 <div id="plain-menu" class="drive-menu" role="menu" hidden></div>
+<script src="/static/viewer.js"></script>
 <script src="/static/plain.js"></script>
 {% endblock %}

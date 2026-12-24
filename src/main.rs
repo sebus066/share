@@ -247,8 +247,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/drive/versions/{vid}/delete", post(drive::api_version_delete))
         // Cloud partagé (fichiers en clair, séparé du cloud chiffré)
         .route("/cloud-partage", get(plain::page))
+        .route("/static/viewer.js", get(|| static_file("text/javascript", include_str!("../static/viewer.js"))))
         .route("/static/plain.js", get(|| static_file("text/javascript", include_str!("../static/plain.js"))))
         .route("/api/plain/list", get(plain::api_list))
+        .route("/api/plain/links", post(plain::api_link_create))
         .route("/api/plain/folders", post(plain::api_folder_create))
         .route("/api/plain/folders/{id}/rename", post(plain::api_folder_rename))
         .route("/api/plain/folders/{id}/delete", post(plain::api_folder_delete))
@@ -319,7 +321,7 @@ async fn security_headers(req: Request, next: Next) -> Response {
     h.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "default-src 'self'; style-src 'self' 'sha256-bMwu19s/1WJ+lTrl8GGWAMOMXlASQZJTNRx+PbnzlCg='; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         ),
     );
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));

@@ -27,7 +27,7 @@ use crate::{
     error::{ApiResult, AppError, AppResult},
     invites::{DAILY_LIMIT, INVITE_SECONDS},
     reset::digest,
-    util::{content_disposition, now, random_id, sanitize_filename},
+    util::{content_disposition, format_size, hash_password, now, random_id, sanitize_filename},
 };
 
 const MAX_NAME: usize = 255;
@@ -329,7 +329,7 @@ pub async fn api_upload(
     let path = file_path(&state, &id);
     let mut out = tokio::fs::File::create(&path).await?;
     let mut size: u64 = 0;
-    let limit = state.cfg.max_share_bytes.map(|mb| mb * 1024 * 1024);
+    let limit = state.cfg.max_share_bytes;
     let mut stream = body.into_data_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = match chunk {
@@ -596,4 +596,151 @@ async fn member_folder(state: &AppState, member: &str) -> AppResult<String> {
         .fetch_optional(&state.db)
         .await?
         .ok_or(AppError::NotFound)
+}
+
+// ---- Lien public, sans compte ----
+
+const LINK_MAX_FILES: usize = 1000;
+
+#[derive(Deserialize)]
+pub struct LinkReq {
+    /// Dossier entier ou fichier seul : l'un des deux.
+    folder: Option<String>,
+    file: Option<String>,
+    password: Option<String>,
+    /// Secondes à partir de maintenant ; absent = n'expire jamais.
+    expires_in: Option<i64>,
+}
+
+/// `POST /api/plain/links` : crée un partage public (page « Mes partages ») avec une
+/// copie figée du dossier ou du fichier. Seul le propriétaire peut le faire.
+pub async fn api_link_create(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    headers: HeaderMap,
+    Json(req): Json<LinkReq>,
+) -> ApiResult<Json<Value>> {
+    user.check_csrf_header(&headers)?;
+    let (title, files) = match (&req.folder, &req.file) {
+        (Some(folder), None) => {
+            if role_on(&state, &user, folder).await?.as_deref() != Some("owner") {
+                return Err(AppError::Forbidden.into());
+            }
+            folder_files(&state, folder).await?
+        }
+        (None, Some(file)) => {
+            if file_role(&state, &user, file).await?.1.as_deref() != Some("owner") {
+                return Err(AppError::Forbidden.into());
+            }
+            let (name, size): (String, i64) = sqlx::query_as("SELECT name, size FROM plain_files WHERE id = ?")
+                .bind(file)
+                .fetch_one(&state.db)
+                .await?;
+            (name.clone(), vec![(file.clone(), name, size)])
+        }
+        _ => return Err(bad("Choisissez un dossier ou un fichier.").into()),
+    };
+    if files.is_empty() {
+        return Err(bad("Ce dossier est vide : ajoutez d'abord des fichiers.").into());
+    }
+    if files.len() > LINK_MAX_FILES {
+        return Err(AppError::BadRequest(format!(
+            "Ce dossier contient {} fichiers. Un lien en accepte {LINK_MAX_FILES} au plus.",
+            files.len()
+        ))
+        .into());
+    }
+    let total: i64 = files.iter().map(|f| f.2).sum();
+    if let Some(max) = state.cfg.max_share_bytes
+        && total as u64 > max
+    {
+        return Err(AppError::BadRequest(format!(
+            "Le partage dépasse la taille maximale ({}).",
+            format_size(max as i64)
+        ))
+        .into());
+    }
+    if req.expires_in.is_some_and(|e| !(60..=10 * 365 * 86_400).contains(&e)) {
+        return Err(bad("Durée d'expiration invalide.").into());
+    }
+    let password_hash = match req.password.filter(|p| !p.is_empty()) {
+        Some(p) if p.chars().count() > 200 => return Err(bad("Mot de passe trop long.").into()),
+        Some(p) => Some(hash_password(p).await?),
+        None => None,
+    };
+
+    let share = random_id(12);
+    let created = now();
+    sqlx::query(
+        "INSERT INTO shares (id, owner_id, name, password_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&share)
+    .bind(&user.id)
+    .bind(title.chars().take(200).collect::<String>())
+    .bind(password_hash)
+    .bind(req.expires_in.map(|e| created + e))
+    .bind(created)
+    .execute(&state.db)
+    .await?;
+    if let Err(e) = fill_link(&state, &share, &files).await {
+        // Ne laisse pas de copie inachevée.
+        let _ = crate::shares::delete_shares(&state, &[share]).await;
+        return Err(e.into());
+    }
+    Ok(Json(json!({ "url": format!("{}/s/{share}", state.cfg.public_url) })))
+}
+
+/// Nom du dossier et fichiers de tout l'arbre : (id, nom, taille). La page publique
+/// est une simple liste : le nom du sous-dossier est mis devant celui du fichier.
+async fn folder_files(state: &AppState, folder: &str) -> AppResult<(String, Vec<(String, String, i64)>)> {
+    let name: String = sqlx::query_scalar("SELECT name FROM plain_folders WHERE id = ?")
+        .bind(folder)
+        .fetch_one(&state.db)
+        .await?;
+    let files = sqlx::query_as(
+        "WITH RECURSIVE sub(id, prefix) AS (
+             SELECT id, '' FROM plain_folders WHERE id = ?
+             UNION ALL
+             SELECT p.id, sub.prefix || p.name || ' - ' FROM plain_folders p JOIN sub ON p.parent_id = sub.id
+         )
+         SELECT f.id, sub.prefix || f.name, f.size FROM plain_files f JOIN sub ON f.folder_id = sub.id
+         ORDER BY 2",
+    )
+    .bind(folder)
+    .fetch_all(&state.db)
+    .await?;
+    Ok((name, files))
+}
+
+async fn fill_link(state: &AppState, share: &str, files: &[(String, String, i64)]) -> AppResult<()> {
+    let dir = state.cfg.uploads_dir().join(share);
+    tokio::fs::create_dir_all(&dir).await?;
+    for (id, name, size) in files {
+        let fid = random_id(16);
+        let (from, to) = (file_path(state, id), dir.join(&fid));
+        // Un fichier déposé n'est jamais modifié : un lien physique vaut une copie, sans
+        // prendre de place, et survit à la suppression de l'original.
+        if tokio::fs::hard_link(&from, &to).await.is_err() {
+            if let Some(disk) = crate::disk::info(state).await?
+                && *size as u64 > disk.usable
+            {
+                return Err(bad("Plus assez de place sur le serveur pour la copie."));
+            }
+            tokio::fs::copy(&from, &to).await?;
+        }
+        // Garde la fin du nom (l'extension) si les sous-dossiers le rendent trop long.
+        let skip = name.chars().count().saturating_sub(255);
+        let name: String = name.chars().skip(skip).collect();
+        sqlx::query("INSERT INTO files (id, share_id, name, size, uploaded, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(&fid)
+            .bind(share)
+            .bind(name)
+            .bind(size)
+            .bind(size)
+            .bind(now())
+            .execute(&state.db)
+            .await?;
+    }
+    sqlx::query("UPDATE shares SET completed = 1 WHERE id = ?").bind(share).execute(&state.db).await?;
+    Ok(())
 }
