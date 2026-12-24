@@ -504,6 +504,30 @@ mkdir -p data && sudo chown 10001:10001 data
 
 </details>
 
+<details>
+<summary><b>Ajouter un disque externe au Cloud partagé</b></summary>
+
+Chaque disque est monté dans un sous-dossier de `/mnt/share-disques` sur le serveur (par exemple `/mnt/share-disques/SSD`) ; le nom du sous-dossier est celui affiché dans share. Le disque apparaît chez l'administrateur, qui peut le partager comme un dossier.
+
+Une fois le disque monté, préparez-le. Le fichier `.share-disque` prouve à share que le disque est bien là : s'il est débranché, share refuse d'écrire au lieu de remplir le disque interne.
+
+```bash
+sudo touch /mnt/share-disques/SSD/.share-disque && sudo chown 10001:10001 /mnt/share-disques/SSD
+```
+
+Dans `docker-compose.yml`, ajoutez au service `share` :
+
+```yaml
+    environment:
+      SHARE_DISKS_DIR: "/disques"
+    volumes:
+      - /mnt/share-disques:/disques:rslave
+```
+
+Puis `docker compose up -d share`. Les sauvegardes de la [section 3.4](#34-mettre-à-jour-sauvegarder-désinstaller-docker) ne contiennent pas les disques externes.
+
+</details>
+
 ---
 
 ## 4. HTTPS avec nginx
@@ -831,6 +855,7 @@ Variables d'environnement, dans `/etc/share/share.env` (installation source) ou 
 | `SHARE_BIND` | `0.0.0.0:8080` | Adresse et port d'écoute |
 | `SHARE_BASE_URL` | *(IP de la machine)* | Adresse mise dans les liens de partage, par exemple `https://share.example.com`. Sans elle, l'application utilise l'IP de la machine sur le réseau local |
 | `SHARE_DATA_DIR` | `./data` | Dossier de la base et des fichiers |
+| `SHARE_DISKS_DIR` | *(aucun)* | Dossier où sont montés les disques externes du Cloud partagé, un sous-dossier par disque |
 | `SHARE_SECURE_COOKIES` | `false` | `true` derrière HTTPS |
 | `SHARE_TRUST_PROXY` | `false` | `true` derrière un reverse proxy, pour que la limite de tentatives voie l'adresse réelle des visiteurs (via `X-Forwarded-For`) |
 | `SHARE_MAX_SIZE_MB` | *(aucune)* | Taille maximale d'un partage. Ne s'applique pas aux copies faites depuis le cloud (l'espace disque reste vérifié) |

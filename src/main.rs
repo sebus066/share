@@ -51,6 +51,8 @@ pub struct Config {
     pub bind: String,
     pub smtp: Option<Smtp>,
     pub data_dir: PathBuf,
+    /// Dossier où sont montés les disques externes, un sous-dossier par disque.
+    pub disks_dir: Option<PathBuf>,
     /// Mark cookies `Secure`; turn on when served over HTTPS.
     pub secure_cookies: bool,
     /// Maximum total size of one share, in bytes. `None` means unlimited.
@@ -115,6 +117,7 @@ impl Config {
             public_url: public_url(var("SHARE_BASE_URL"), &bind),
             bind,
             data_dir: var("SHARE_DATA_DIR").unwrap_or_else(|| "./data".into()).into(),
+            disks_dir: var("SHARE_DISKS_DIR").map(PathBuf::from),
             secure_cookies: env_flag(var("SHARE_SECURE_COOKIES")),
             trust_proxy: env_flag(var("SHARE_TRUST_PROXY")),
             max_share_bytes: var("SHARE_MAX_SIZE_MB")
@@ -126,6 +129,14 @@ impl Config {
                 .unwrap_or(512)
                 * 1024
                 * 1024,
+        }
+    }
+
+    /// Fichiers du Cloud partagé, sur le disque interne ou sur un disque externe.
+    pub fn plain_dir(&self, disk: Option<&str>) -> PathBuf {
+        match (disk, &self.disks_dir) {
+            (Some(name), Some(dir)) => dir.join(name).join("share"),
+            _ => self.data_dir.join("plain"),
         }
     }
 
@@ -250,6 +261,7 @@ pub fn router(state: AppState) -> Router {
         .route("/static/viewer.js", get(|| static_file("text/javascript", include_str!("../static/viewer.js"))))
         .route("/static/plain.js", get(|| static_file("text/javascript", include_str!("../static/plain.js"))))
         .route("/api/plain/list", get(plain::api_list))
+        .route("/api/plain/disk", get(plain::api_disk))
         .route("/api/plain/links", post(plain::api_link_create))
         .route("/api/plain/folders", post(plain::api_folder_create))
         .route("/api/plain/folders/{id}/rename", post(plain::api_folder_rename))

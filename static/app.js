@@ -84,7 +84,7 @@ const Disk = (() => {
   async function refresh() {
     if (!el) return info;
     try {
-      const res = await fetch("/api/disk", { credentials: "same-origin" });
+      const res = await fetch(el.closest("[data-disk-url]")?.dataset.diskUrl || "/api/disk", { credentials: "same-origin" });
       if (res.ok) apply(await res.json());
     } catch { /* offline: keep the last figure */ }
     return info;

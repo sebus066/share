@@ -103,6 +103,7 @@ pub struct DrivePage {
 #[template(path = "plain.html")]
 pub struct PlainPage {
     pub nav: Nav,
+    pub disk: Option<DiskInfo>,
 }
 
 #[derive(Template)]

@@ -98,6 +98,36 @@ pub async fn info(state: &AppState) -> AppResult<Option<DiskInfo>> {
     Ok(Some(DiskInfo::new(space, state.cfg.min_free_bytes, pending_bytes(state).await?)))
 }
 
+/// Marker file an external disk must hold. Without it (disk unplugged, so only the
+/// empty mount point is left) nothing is written there.
+const DISK_MARKER: &str = ".share-disque";
+
+/// Names of the external disks plugged in right now (`SHARE_DISKS_DIR`).
+pub fn external(state: &AppState) -> Vec<String> {
+    let Some(entries) = state.cfg.disks_dir.as_ref().and_then(|d| std::fs::read_dir(d).ok()) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> =
+        entries.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| connected(state, n)).collect();
+    names.sort();
+    names
+}
+
+pub fn connected(state: &AppState, disk: &str) -> bool {
+    state.cfg.disks_dir.as_ref().is_some_and(|d| d.join(disk).join(DISK_MARKER).is_file())
+}
+
+/// Status of the disk used by a folder of the shared cloud: `None` is the internal
+/// one. An unplugged disk has no status.
+pub async fn plain_info(state: &AppState, disk: Option<&str>) -> AppResult<Option<DiskInfo>> {
+    let Some(name) = disk else { return info(state).await };
+    if !connected(state, name) {
+        return Ok(None);
+    }
+    let dir = state.cfg.plain_dir(disk);
+    Ok(dir.parent().and_then(space).map(|s| DiskInfo::new(s, state.cfg.min_free_bytes, 0)))
+}
+
 /// `GET /api/disk`: refreshed by the pages every few seconds.
 pub async fn api_disk(State(state): State<AppState>, AuthUser(_): AuthUser) -> AppResult<Json<Option<DiskInfo>>> {
     Ok(Json(info(&state).await?))

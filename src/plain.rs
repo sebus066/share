@@ -33,16 +33,91 @@ use crate::{
 const MAX_NAME: usize = 255;
 
 /// `GET /cloud-partage` : la page (tout le contenu est chargé par `plain.js`).
-pub async fn page(AuthUser(user): AuthUser) -> Response {
-    render(&PlainPage { nav: Nav::from(&user) })
+pub async fn page(State(state): State<AppState>, AuthUser(user): AuthUser) -> AppResult<Response> {
+    Ok(render(&PlainPage { nav: Nav::from(&user), disk: crate::disk::plain_info(&state, None).await? }))
 }
 
 fn bad(message: &str) -> AppError {
     AppError::BadRequest(message.into())
 }
 
-fn file_path(state: &AppState, id: &str) -> PathBuf {
-    state.cfg.data_dir.join("plain").join(id)
+fn disk_full(usable: u64) -> AppError {
+    AppError::BadRequest(format!(
+        "Espace disque insuffisant pour le Cloud partagé : il reste {} disponibles.",
+        format_size(usable as i64)
+    ))
+}
+
+fn file_path(state: &AppState, disk: Option<&str>, id: &str) -> PathBuf {
+    state.cfg.plain_dir(disk).join(id)
+}
+
+/// Refuse d'agir sur un disque externe débranché.
+fn check_disk(state: &AppState, disk: Option<&str>) -> AppResult<()> {
+    match disk {
+        Some(name) if !crate::disk::connected(state, name) => {
+            Err(AppError::BadRequest(format!("Le disque externe « {name} » est débranché.")))
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn folder_disk(state: &AppState, folder: &str) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT disk FROM plain_folders WHERE id = ?").bind(folder).fetch_one(&state.db).await?)
+}
+
+async fn file_disk(state: &AppState, file: &str) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT disk FROM plain_files WHERE id = ?").bind(file).fetch_one(&state.db).await?)
+}
+
+/// Chaque disque branché apparaît chez l'administrateur comme un dossier racine,
+/// qu'il peut partager comme les autres.
+async fn ensure_disk_folders(state: &AppState, user: &User) -> AppResult<()> {
+    if !user.is_admin {
+        return Ok(());
+    }
+    for name in crate::disk::external(state) {
+        sqlx::query(
+            "INSERT INTO plain_folders (id, owner_id, parent_id, name, created_at, disk) VALUES (?, ?, NULL, ?, ?, ?)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(random_id(16))
+        .bind(&user.id)
+        .bind(&name)
+        .bind(now())
+        .bind(&name)
+        .execute(&state.db)
+        .await?;
+    }
+    Ok(())
+}
+
+/// `GET /api/plain/disk[?folder=ID]` : espace du disque où se trouve ce dossier.
+pub async fn api_disk(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Query(q): Query<ListQuery>,
+) -> ApiResult<Json<Option<crate::disk::DiskInfo>>> {
+    let disk = match &q.folder {
+        Some(folder) => {
+            role_on(&state, &user, folder).await?.ok_or(AppError::NotFound)?;
+            folder_disk(&state, folder).await?
+        }
+        None => None,
+    };
+    Ok(Json(crate::disk::plain_info(&state, disk.as_deref()).await?))
+}
+
+/// Efface les fichiers d'un compte, avant la suppression de ses lignes en base.
+pub async fn remove_user_files(state: &AppState, uid: &str) -> AppResult<()> {
+    let files: Vec<(String, Option<String>)> = sqlx::query_as("SELECT id, disk FROM plain_files WHERE owner_id = ?")
+        .bind(uid)
+        .fetch_all(&state.db)
+        .await?;
+    for (id, disk) in files {
+        let _ = tokio::fs::remove_file(file_path(state, disk.as_deref(), &id)).await;
+    }
+    Ok(())
 }
 
 fn check_name(name: &str) -> AppResult<String> {
@@ -123,8 +198,9 @@ pub async fn api_list(
 ) -> ApiResult<Json<Value>> {
     match q.folder {
         None => {
-            let owned: Vec<(String, String)> = sqlx::query_as(
-                "SELECT id, name FROM plain_folders WHERE owner_id = ? AND parent_id IS NULL ORDER BY name",
+            ensure_disk_folders(&state, &user).await?;
+            let owned: Vec<(String, String, Option<String>)> = sqlx::query_as(
+                "SELECT id, name, disk FROM plain_folders WHERE owner_id = ? AND parent_id IS NULL ORDER BY name",
             )
             .bind(&user.id)
             .fetch_all(&state.db)
@@ -140,10 +216,16 @@ pub async fn api_list(
             .bind(&user.id)
             .fetch_all(&state.db)
             .await?;
-            let mut folders: Vec<Value> = owned
-                .into_iter()
-                .map(|(id, name)| json!({ "id": id, "name": name, "role": "owner", "owner": user.username }))
-                .collect();
+            let mut folders: Vec<Value> = Vec::new();
+            for (id, name, disk) in owned {
+                let mut f = json!({ "id": id, "name": name, "role": "owner", "owner": user.username });
+                if disk.is_some() {
+                    // Racine d'un disque externe ; `null` = débranché.
+                    let info = crate::disk::plain_info(&state, disk.as_deref()).await?;
+                    f["disk"] = json!({ "connected": info.is_some(), "usable_text": info.map(|i| i.usable_text) });
+                }
+                folders.push(f);
+            }
             folders.extend(shared.into_iter().map(|(id, name, role, owner)| json!({ "id": id, "name": name, "role": role, "owner": owner })));
             let files: Vec<(String, String, i64, i64)> = sqlx::query_as(
                 "SELECT id, name, size, created_at FROM plain_files WHERE owner_id = ? AND folder_id IS NULL ORDER BY name",
@@ -222,13 +304,18 @@ pub async fn api_folder_create(
         }
         None => user.id.clone(),
     };
+    let disk = match &req.parent {
+        Some(parent) => folder_disk(&state, parent).await?,
+        None => None,
+    };
     let id = random_id(16);
-    sqlx::query("INSERT INTO plain_folders (id, owner_id, parent_id, name, created_at) VALUES (?, ?, ?, ?, ?)")
+    sqlx::query("INSERT INTO plain_folders (id, owner_id, parent_id, name, created_at, disk) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(&id)
         .bind(&owner)
         .bind(&req.parent)
         .bind(&name)
         .bind(now())
+        .bind(&disk)
         .execute(&state.db)
         .await?;
     Ok(Json(json!({ "id": id })))
@@ -271,6 +358,12 @@ pub async fn api_folder_delete(
     if role_on(&state, &user, &id).await? != Some("owner".into()) {
         return Err(AppError::Forbidden.into());
     }
+    let (parent, disk): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT parent_id, disk FROM plain_folders WHERE id = ?").bind(&id).fetch_one(&state.db).await?;
+    if parent.is_none() && disk.is_some() {
+        return Err(bad("C'est un disque externe : supprimez plutôt son contenu.").into());
+    }
+    check_disk(&state, disk.as_deref())?;
     // Fichiers de tout l'arbre, à effacer du disque après la suppression en base.
     let files: Vec<String> = sqlx::query_scalar(
         "WITH RECURSIVE sub(id) AS (
@@ -285,7 +378,7 @@ pub async fn api_folder_delete(
     .await?;
     sqlx::query("DELETE FROM plain_folders WHERE id = ?").bind(&id).execute(&state.db).await?;
     for f in files {
-        let _ = tokio::fs::remove_file(file_path(&state, &f)).await;
+        let _ = tokio::fs::remove_file(file_path(&state, disk.as_deref(), &f)).await;
     }
     Ok(Json(json!({ "ok": true })))
 }
@@ -323,10 +416,27 @@ pub async fn api_upload(
         }
         None => user.id.clone(),
     };
+    // Place restante sur le disque du Cloud partagé, réserve déduite.
+    let disk = match &q.folder {
+        Some(folder) => folder_disk(&state, folder).await?,
+        None => None,
+    };
+    let disk = disk.as_deref();
+    check_disk(&state, disk)?;
+    let usable = crate::disk::plain_info(&state, disk).await?.map(|d| d.usable);
+    let announced = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+    if let (Some(size), Some(usable)) = (announced, usable)
+        && size > usable
+    {
+        return Err(disk_full(usable).into());
+    }
     let id = random_id(16);
-    let dir = state.cfg.data_dir.join("plain");
-    tokio::fs::create_dir_all(&dir).await?;
-    let path = file_path(&state, &id);
+    // `create_dir` et non `create_dir_all` : ne recrée jamais le dossier d'un disque absent.
+    match tokio::fs::create_dir(state.cfg.plain_dir(disk)).await {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
+        _ => {}
+    }
+    let path = file_path(&state, disk, &id);
     let mut out = tokio::fs::File::create(&path).await?;
     let mut size: u64 = 0;
     let limit = state.cfg.max_share_bytes;
@@ -346,16 +456,31 @@ pub async fn api_upload(
             let _ = tokio::fs::remove_file(&path).await;
             return Err(bad("Fichier trop volumineux pour ce serveur.").into());
         }
-        out.write_all(&chunk).await?;
+        if let Some(usable) = usable.filter(|&u| size > u) {
+            drop(out);
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(disk_full(usable).into());
+        }
+        if let Err(e) = out.write_all(&chunk).await {
+            drop(out);
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(e.into());
+        }
     }
-    out.flush().await?;
-    sqlx::query("INSERT INTO plain_files (id, owner_id, folder_id, name, size, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    // Un disque plein peut n'être signalé qu'ici.
+    if let Err(e) = out.flush().await {
+        drop(out);
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(e.into());
+    }
+    sqlx::query("INSERT INTO plain_files (id, owner_id, folder_id, name, size, created_at, disk) VALUES (?, ?, ?, ?, ?, ?, ?)")
         .bind(&id)
         .bind(&owner)
         .bind(&q.folder)
         .bind(&name)
         .bind(size as i64)
         .bind(now())
+        .bind(disk)
         .execute(&state.db)
         .await?;
     Ok(Json(json!({ "id": id, "name": name, "size": size })))
@@ -375,7 +500,9 @@ pub async fn api_download(
         .bind(&id)
         .fetch_one(&state.db)
         .await?;
-    let file = tokio::fs::File::open(file_path(&state, &id)).await?;
+    let disk = file_disk(&state, &id).await?;
+    check_disk(&state, disk.as_deref())?;
+    let file = tokio::fs::File::open(file_path(&state, disk.as_deref(), &id)).await?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream".to_string()),
@@ -400,8 +527,10 @@ pub async fn api_file_delete(
     if !can_write(&role) {
         return Err(AppError::Forbidden.into());
     }
+    let disk = file_disk(&state, &id).await?;
+    check_disk(&state, disk.as_deref())?;
     sqlx::query("DELETE FROM plain_files WHERE id = ?").bind(&id).execute(&state.db).await?;
-    let _ = tokio::fs::remove_file(file_path(&state, &id)).await;
+    let _ = tokio::fs::remove_file(file_path(&state, disk.as_deref(), &id)).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -621,12 +750,13 @@ pub async fn api_link_create(
     Json(req): Json<LinkReq>,
 ) -> ApiResult<Json<Value>> {
     user.check_csrf_header(&headers)?;
-    let (title, files) = match (&req.folder, &req.file) {
+    let (title, files, disk) = match (&req.folder, &req.file) {
         (Some(folder), None) => {
             if role_on(&state, &user, folder).await?.as_deref() != Some("owner") {
                 return Err(AppError::Forbidden.into());
             }
-            folder_files(&state, folder).await?
+            let (name, files) = folder_files(&state, folder).await?;
+            (name, files, folder_disk(&state, folder).await?)
         }
         (None, Some(file)) => {
             if file_role(&state, &user, file).await?.1.as_deref() != Some("owner") {
@@ -636,10 +766,12 @@ pub async fn api_link_create(
                 .bind(file)
                 .fetch_one(&state.db)
                 .await?;
-            (name.clone(), vec![(file.clone(), name, size)])
+            (name.clone(), vec![(file.clone(), name, size)], file_disk(&state, file).await?)
         }
         _ => return Err(bad("Choisissez un dossier ou un fichier.").into()),
     };
+    let disk = disk.as_deref();
+    check_disk(&state, disk)?;
     if files.is_empty() {
         return Err(bad("Ce dossier est vide : ajoutez d'abord des fichiers.").into());
     }
@@ -682,7 +814,7 @@ pub async fn api_link_create(
     .bind(created)
     .execute(&state.db)
     .await?;
-    if let Err(e) = fill_link(&state, &share, &files).await {
+    if let Err(e) = fill_link(&state, &share, disk, &files).await {
         // Ne laisse pas de copie inachevée.
         let _ = crate::shares::delete_shares(&state, &[share]).await;
         return Err(e.into());
@@ -712,12 +844,12 @@ async fn folder_files(state: &AppState, folder: &str) -> AppResult<(String, Vec<
     Ok((name, files))
 }
 
-async fn fill_link(state: &AppState, share: &str, files: &[(String, String, i64)]) -> AppResult<()> {
+async fn fill_link(state: &AppState, share: &str, disk: Option<&str>, files: &[(String, String, i64)]) -> AppResult<()> {
     let dir = state.cfg.uploads_dir().join(share);
     tokio::fs::create_dir_all(&dir).await?;
     for (id, name, size) in files {
         let fid = random_id(16);
-        let (from, to) = (file_path(state, id), dir.join(&fid));
+        let (from, to) = (file_path(state, disk, id), dir.join(&fid));
         // Un fichier déposé n'est jamais modifié : un lien physique vaut une copie, sans
         // prendre de place, et survit à la suppression de l'original.
         if tokio::fs::hard_link(&from, &to).await.is_err() {

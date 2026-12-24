@@ -194,6 +194,7 @@ pub async fn delete_user(
         .fetch_all(&state.db)
         .await?;
     delete_shares(&state, &ids).await?;
+    crate::plain::remove_user_files(&state, &uid).await?;
     sqlx::query("DELETE FROM users WHERE id = ?").bind(&uid).execute(&state.db).await?;
     Ok(Redirect::to("/admin").into_response())
 }

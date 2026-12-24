@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Cloud partagé{% endblock %}
 {% block nav_plain %}aria-current="page"{% endblock %}
+{% block sidebar_disk %}<div class="disk-scope" data-disk-url="/api/plain/disk">{% include "disk.html" %}</div>{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -11,6 +12,7 @@
 <p id="plain-error" class="error" role="alert" hidden></p>
 
 <section class="card plain-card">
+  <div class="plain-disks" id="plain-disks" role="group" aria-label="Disque" hidden></div>
   <nav class="plain-path" id="plain-path" aria-label="Emplacement"></nav>
   <div class="plain-toolbar">
     <button type="button" class="btn btn-small" id="plain-new-folder">+ Nouveau dossier</button>

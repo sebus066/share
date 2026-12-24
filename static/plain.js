@@ -8,7 +8,8 @@
   const ROLE_LABEL = { owner: "Propriétaire", write: "Modification", read: "Lecture seule" };
 
   // Chemin courant : pile de { id, name } ; la racine a id = null.
-  let path = [{ id: null, name: "Accueil" }];
+  const HOME = { id: null, name: "Accueil" };
+  let path = [HOME];
   let current = { folder: null, role: null };
 
   function showError(message) {
@@ -271,6 +272,52 @@
     empty.textContent = query ? "Aucun résultat dans ce dossier." : "Ce dossier est vide.";
   }
 
+  // ---- Disques : l'interne, et les externes (dossiers racine marqués `disk`) ----
+
+  function selectDisk(root) {
+    path = [root];
+    $("plain-search").value = "";
+    return load();
+  }
+
+  async function renderDisks(folders) {
+    const disks = folders.filter((f) => f.disk);
+    const box = $("plain-disks");
+    box.hidden = !disks.length;
+    if (!disks.length) return;
+    const main = await api("/api/plain/disk").catch(() => null);
+    const entries = [
+      { root: HOME, name: "Disque interne", detail: main ? `${main.usable_text} disponibles` : "" },
+      ...disks.map((f) => ({
+        root: { id: f.id, name: f.name },
+        name: f.name,
+        detail: f.disk.connected ? `Externe · ${f.disk.usable_text} disponibles` : "Débranché",
+        off: !f.disk.connected,
+      })),
+    ];
+    box.replaceChildren(...entries.map((d) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "plain-disk" + (d.off ? " off" : "");
+      b.dataset.root = d.root.id || "";
+      const name = document.createElement("strong");
+      name.textContent = d.name;
+      const detail = document.createElement("span");
+      detail.className = "small";
+      detail.textContent = d.detail;
+      b.append(name, detail);
+      b.addEventListener("click", () => run(() => selectDisk(d.root)));
+      return b;
+    }));
+    markDisk();
+  }
+
+  function markDisk() {
+    for (const b of $("plain-disks").children) {
+      b.setAttribute("aria-pressed", String(b.dataset.root === (path[0].id || "")));
+    }
+  }
+
   async function load() {
     showError("");
     const here = path.at(-1);
@@ -279,12 +326,20 @@
     current = { folder: data.folder, role: data.folder ? data.folder.role : null };
     renderPath();
     // À la racine, on crée ses propres dossiers ; dans un dossier, il faut le droit de modification.
-    const canWrite = path.length === 1 || current.role === "owner" || current.role === "write";
+    const canWrite = !here.id || current.role === "owner" || current.role === "write";
     $("plain-new-folder").hidden = !canWrite;
     $("plain-upload-label").hidden = !canWrite;
     $("plain-share").hidden = current.role !== "owner";
-    listing = data;
+    if (!here.id) await renderDisks(data.folders);
+    else markDisk();
+    // Les disques ont leurs boutons : ils ne sont pas répétés dans la liste.
+    listing = { folders: data.folders.filter((f) => !f.disk), files: data.files };
     render();
+    const scope = document.querySelector("[data-disk-url]");
+    if (scope) {
+      scope.dataset.diskUrl = here.id ? `/api/plain/disk?folder=${encodeURIComponent(here.id)}` : "/api/plain/disk";
+      Disk.refresh();
+    }
   }
 
   async function newFolder() {
@@ -363,6 +418,7 @@
       $("plain-progress").hidden = true;
     }
     await load();
+    if (path[0].id) await renderDisks((await api("/api/plain/list")).folders);
     if (failed.length) throw new Error(`Non envoyé : ${failed.join(", ")}`);
   }
 
